@@ -1,0 +1,529 @@
+================================================================================
+  TIAN MST 台球器材管理系统 - 桌面版 (ttian-billiards-inventory)
+  项目完整说明文档（供 AI 助手参考，每次修改后同步更新）
+  
+  最后更新: 2025-04-24
+  文档版本: v3.1
+================================================================================
+
+一、项目背景
+================================================================================
+本项目最初是一个基于 Web 的台球器材库存管理系统，使用 Firebase Firestore 作为
+云数据库。用户要求将其转换为本地桌面 exe 应用，所有数据存储在本地文件夹中，
+不需要网络连接。软件名为"TIAN MST台球器材管理系统"。
+
+用户的核心要求：
+- 保持原有前端代码结构和格式尽量不变
+- 所有内容存储在本地文件夹（不用云端服务器）
+- 打包成 Windows exe 安装程序
+- 品类管理、货品管理、图片上传等核心功能必须正常工作
+- 应用主题颜色：蓝色系
+- 保留"本地服务器存储(限10MB)"提示文本
+- 保持原来 alert 弹窗风格
+
+用户环境：Windows 系统，使用 PowerShell 终端，项目目录 F:\库存管理\
+
+二、技术栈
+================================================================================
+框架：        Electron 28（桌面应用壳）
+前端：        React 19 + TypeScript 5
+构建工具：    Vite 5（渲染器） + tsc（主进程）
+样式：        Tailwind CSS 3
+UI图标：      lucide-react
+动画：        framer-motion / motion
+数据存储：    本地 JSON 文件（替代 Firebase Firestore）
+图片存储：    本地文件系统（app.getPath('userData')/uploads/）
+Excel处理：   xlsx 库 + jszip 库（提取嵌入图片）
+打包：        electron-builder（输出 NSIS 安装程序）
+包管理：      pnpm
+工具库：      clsx + tailwind-merge（通过 cn() 函数合并类名）
+
+关键约束：
+- 没有 "type": "module"，主进程和 preload 必须编译为 CommonJS
+- Electron 用 require() 加载 preload 脚本，不支持 ES Module
+- sandbox: false（preload 需要 Node.js API）
+- contextIsolation: true（安全隔离）
+- webSecurity: false（允许加载 file:// 协议的本地图片）
+- 窗口菜单栏已隐藏（Menu.setApplicationMenu(null)）
+- 窗口标题："TIAN MST台球器材管理系统"
+
+三、项目目录结构
+================================================================================
+F:\库存管理\
+├── .coze                        # Coze 沙箱配置文件（不要修改）
+├── .npmrc                       # npm 镜像配置（npmmirror）
+├── index.html                   # Vite 渲染器入口 HTML
+├── package.json                 # 项目配置（无 type:module，CommonJS 模式）
+├── pnpm-lock.yaml               # 依赖锁定文件
+├── postcss.config.js            # PostCSS 配置
+├── tailwind.config.js           # Tailwind CSS 配置（含自定义颜色/字体）
+├── tsconfig.json                # TypeScript 配置（主进程用）
+├── tsconfig.main.json           # 主进程 TypeScript 配置（CommonJS 输出）
+├── tsconfig.node.json           # Node 端 TypeScript 配置
+├── vite.config.ts               # Vite 配置（端口5000，0.0.0.0监听）
+├── database/                    # 数据库初始目录（空）
+├── public/
+│   ├── uploads/                 # 图片上传目录（空）
+│   └── download.zip             # 项目打包下载文件
+└── src/
+    ├── main/                    # Electron 主进程
+    │   ├── main.ts              # 主进程入口（窗口创建、IPC处理）
+    │   ├── preload.ts           # 预加载脚本（44行，暴露electronAPI到渲染器）
+    │   └── database/
+    │       └── json-db.ts       # 本地JSON数据库引擎（167行）
+    ├── renderer/                # 渲染器（React前端）
+    │   └── src/
+    │       ├── App.tsx           # 主组件（包含所有UI和业务逻辑）
+    │       ├── main.tsx          # React 入口
+    │       ├── index.css         # 全局样式（含自定义excel-grid等）
+    │       ├── types.ts          # 前端类型定义（Brand, Cue, OrderItem, Order）
+    │       ├── lib/
+    │       │   └── firebase.ts   # Firebase API 适配器（305行，核心！对接本地数据库）
+    │       └── types/
+    │           └── electron.d.ts # electronAPI 类型声明（52行）
+    └── shared/
+        └── types.ts              # 共享类型定义（与renderer/types.ts相同）
+
+四、核心文件详解
+================================================================================
+
+1. src/main/main.ts —— Electron 主进程
+-----------------------------------------------
+职责：
+- 创建 BrowserWindow（窗口），隐藏菜单栏
+- 窗口标题："TIAN MST台球器材管理系统"
+- 注册所有 IPC 处理器（数据库CRUD、文件上传/删除、数据导出/导入）
+- 图片上传保存到 app.getPath('userData')/uploads/
+- 返回 file:// 协议的绝对路径供渲染器显示图片
+
+关键 webPreferences：
+  nodeIntegration: false
+  contextIsolation: true
+  sandbox: false          ← 必须！否则 preload 的 require 无法工作
+  preload: path.join(__dirname, 'preload.js')
+  webSecurity: false      ← 允许加载 file:// 本地图片
+
+菜单栏隐藏：
+  Menu.setApplicationMenu(null)  ← 去掉 File/Edit/View/Window/Help 菜单栏
+
+IPC 处理器清单：
+  db:reload           - 重新加载数据库
+  brands:getAll       - 获取所有品类
+  brands:getById      - 获取单个品类
+  brands:add          - 新增品类
+  brands:update       - 更新品类
+  brands:delete       - 删除品类
+  cues:getAll         - 获取所有货品
+  cues:getById        - 获取单个货品
+  cues:add            - 新增货品
+  cues:addMany        - 批量新增货品
+  cues:update         - 更新货品
+  cues:delete         - 删除货品
+  cues:deleteMany     - 批量删除货品
+  cues:query          - 查询货品
+  orders:getAll       - 获取所有订单
+  orders:getById      - 获取单个订单
+  orders:add          - 新增订单
+  orders:update       - 更新订单
+  orders:delete       - 删除订单
+  file:upload         - 上传图片文件（base64 → 本地文件）
+  file:delete         - 删除图片文件（将file://URL转为本地路径后删除）
+  dialog:openFile     - 文件选择对话框
+  database:backup     - 备份数据库（保存到用户指定位置）
+  database:restore    - 恢复数据库（从用户指定文件读取）
+  data:exportAll      - 导出所有货品（data.json + uploads/ 到指定文件夹）
+  data:importAll      - 导入所有货品（从文件夹读取并智能合并去重）
+
+2. src/main/database/json-db.ts（167行）—— 本地JSON数据库
+-----------------------------------------------
+职责：读写本地 JSON 文件，模拟数据库操作
+
+数据结构（存储在 app.getPath('userData')/database/data.json）：
+{
+  brands: [
+    { id: "brand_xxx", name: "品牌名", createdAt: "ISO时间", updatedAt: "ISO时间" }
+  ],
+  cues: [
+    {
+      id: "cue_xxx",
+      brandId: "brand_xxx",
+      name: "货品名",
+      model: "型号",
+      style: "款式",
+      tipDiameter: "杆头直径",
+      stock: 数量,
+      minStock: 预警数量,
+      price: 单价,
+      imageUrl: "file:///path/to/image.jpg",
+      createdAt: "ISO时间",
+      updatedAt: "ISO时间"
+    }
+  ],
+  orders: [
+    {
+      id: "order_xxx",
+      buyer: "购买方名称",
+      items: [{ cueId, name, model, quantity, price, discount?, brandId?, brandName?, imageUrl? }],
+      totalAmount: 总金额,
+      totalQuantity: 总数量,
+      totalDiscount: 总折扣百分比,
+      createdAt: "ISO时间",
+      status: "completed"
+    }
+  ]
+}
+
+3. src/main/preload.ts（44行）—— 预加载脚本
+-----------------------------------------------
+职责：通过 contextBridge 暴露 electronAPI 到渲染器
+
+暴露的 API 结构：
+window.electronAPI = {
+  db:      { reload },
+  brands:  { getAll, getById, add, update, delete },
+  cues:    { getAll, getById, add, addMany, update, delete, deleteMany, query },
+  orders:  { getAll, getById, add, update, delete },
+  file:    { upload, delete },
+  dialog:  { openFile },
+  database:{ backup, restore, exportAll, importAll }
+}
+
+4. src/renderer/src/lib/firebase.ts（305行）—— Firebase API 适配器
+-----------------------------------------------
+最关键文件，实现 Firebase API 到本地数据库的适配层。
+
+核心设计：保持与原 Firebase 完全相同的导入接口
+  import { db, auth, collection, addDoc, onSnapshot, ... } from './lib/firebase'
+
+但底层实现完全不同：
+- db/auth 返回空对象（兼容原代码引用）
+- collection() 返回 LocalCollection 对象
+- addDoc/updateDoc/deleteDoc 通过 window.electronAPI 调用 IPC
+- onSnapshot 注册监听器，数据变更时自动回调
+
+数据变更通知系统（pub/sub）：
+- listeners: Record<string, Set<Function>>  // 按集合名存储监听器
+- subscribe(collectionName, callback)        // 注册监听
+- notifyChange(collectionName)               // 通知变更
+- addDoc/updateDoc/deleteDoc 操作后调用 notifyChange()
+- notifyChange() 触发所有 onSnapshot 监听器重新从 IPC 读取数据
+- writeBatch().commit() 后也会通知所有受影响的集合
+
+5. src/renderer/src/App.tsx —— 主组件
+-----------------------------------------------
+包含所有UI和业务逻辑，主要功能模块：
+
+状态管理：
+- brands, cues, saleOrders 数据（通过 onSnapshot 实时更新）
+- selectedBrandId, editingCue 等编辑状态
+- brandSearchQuery（左侧分类搜索）和 searchQuery（右侧货品搜索）
+- columnWidths（表格列宽，持久化到 localStorage）
+- isAdminMode（后台管理模式切换）
+- inventoryView（库存总览视图）
+- activeMainTab（'inventory' | 'orders'，主标签页切换）
+- buyerName（购买方输入）
+- printItemDiscounts（单品折扣 Record<string, number>）
+- printTotalDiscount（总折扣百分比）
+- printBuyerName（打印购买方名称）
+- isTableEditMode（主表格编辑模式）
+- isSavingAllEdits（批量保存中状态）
+- selectedSheets（Set<string>，导入时选中的工作表集合）
+- previewSheet（当前预览的工作表名）
+- perSheetMapping（Record<string, Record<string, number|null>>，逐表列映射）
+- mappingSheetIndex（当前映射步骤中的sheet索引）
+- embeddedImages（Record<string, string>，嵌入图片映射）
+- expandedOrderId（售卖单展开的订单ID）
+
+核心功能：
+- 品类CRUD（左侧面板）
+- 货品CRUD（右侧表格）
+- 图片上传（Electron IPC / FileReader 回退）
+- 搜索过滤（分类和货品分离）
+- Excel导入导出（增强版，支持多Sheet、逐表映射、智能过滤）
+- 数据导出/导入（整库导出导入）
+- 表格列宽拖拽调整并持久化
+- 库存预警
+- 售卖功能：购买方输入 + 确认按钮（减少库存 + 生成售卖单）
+- 售卖单Tab：按购买方分组，按品类展开/收起，删除和打印
+- 打印面板：单品折扣 + 统一折扣 + 总折扣 + 购买方
+- 主表格编辑模式（点击"编辑"整个表格变为可编辑Excel风格）
+
+售卖流程：
+1. 在库存看板选择货品，设置数量
+2. 底部输入"购买方"名称
+3. 点击"确认"→ 自动减少库存 + 创建售卖单（status: 'completed'）
+4. 切换到"售卖单"Tab查看所有售卖记录
+
+售卖单功能：
+- 按购买方分组显示，显示日期、数量、金额
+- 点击展开查看品类明细和每个货品详情
+- 每组有"打印"和"删除"按钮
+- 打印打开新窗口，按品类分组显示，含折扣和总计
+
+打印面板改进：
+- 购买方输入框（自动填入底部购买方名称）
+- 统一折扣（所有商品统一折扣率）
+- 单品折扣（每个商品可单独设置折扣率，叠加统一折扣）
+- 总折扣（在所有折扣后再次打折）
+- 应付金额 = Σ(单价 × 数量 × (1 - (统一折扣+单品折扣)/100)) × (1 - 总折扣/100)
+
+Excel导入增强流程（两步式）：
+  第一步：选择文件 → 加载工作簿 → 显示预览表格
+    - 自动提取嵌入图片（支持标准Excel和WPS DISPIMG格式）
+    - 多Sheet选择器（多选模式）
+    - 标题行选择
+    - 内置Excel编辑器
+    - 智能过滤
+    - 点击"下一步：字段映射"进入逐表映射步骤
+    
+  第二步：逐表字段映射（每个选中Sheet独立映射）
+    - 顶部显示Sheet进度指示器
+    - 每个Sheet的下拉选项是该Sheet标题行的实际列文字
+    - 自动匹配已识别的列
+    - 导入时自动合并嵌入图片
+
+嵌入图片提取（extractEmbeddedImages）：
+  支持两种格式：
+  1. 标准Excel格式：xl/drawings/ + xl/drawings/_rels/
+  2. WPS DISPIMG格式：xl/cellimages.xml + xl/cellimages.xml.rels
+     - 单元格值格式：=DISPIMG("ID_xxx",1)
+     - 图片映射在 xl/cellimages.xml 中
+     - 通过搜索含DISPIMG公式的单元格匹配图片
+  同时在executeFinalImport中检测并清除DISPIMG公式文本
+
+6. src/renderer/src/types.ts / src/shared/types.ts（类型定义）
+-----------------------------------------------
+Brand: { id, name, order }
+Cue: { id, brandId, name, model, style, imageUrl, tipDiameter?, standardTip?, discount?, stock, price, createdAt, updatedAt }
+OrderItem: { cueId, name, model, quantity, price, discount?, brandId?, brandName?, imageUrl? }
+Order: { id, buyer, items: OrderItem[], totalAmount, totalQuantity, totalDiscount?, createdAt, status }
+
+五、问题修复历史（按时间顺序）
+================================================================================
+问题1-13：[历史问题，见v2.2文档]
+
+问题14：菜单栏显示 File/Edit/View/Window/Help
+修复：main.ts 添加 Menu.setApplicationMenu(null) 隐藏菜单栏
+
+问题15-22：[Excel导入增强相关，见v2.2文档]
+
+问题23：Excel嵌入图片无法导入
+修复：添加 extractEmbeddedImages 函数
+
+问题24：WPS嵌入图片导入后显示=DISPIMG("ID_xxx",1)而非实际图片
+根因：WPS使用xl/cellimages.xml存储图片映射，而非标准的xl/drawings/
+修复：增强extractEmbeddedImages支持WPS DISPIMG格式：
+  - 解析xl/cellimages.xml获取图片-单元格位置映射
+  - 解析xl/cellimages.xml.rels获取rId-图片文件路径映射
+  - 遍历Sheet单元格查找DISPIMG公式，匹配嵌入图片
+  - 在executeFinalImport中检测并清除DISPIMG公式文本
+
+问题25：库存进度条未选中时显示空白
+修复：
+  - 将 var(--color-success/warning/danger) 替换为十六进制颜色 #14b8a6/#f59e0b/#ef4444
+  - 进度条高度从 h-1.5 增加到 h-2
+  - 最小宽度设为2%确保零库存也有指示
+  - 添加 transition-all 动画
+
+问题26：缺少购买方输入和确认售卖功能
+修复：底部栏添加购买方输入框+确认按钮：
+  - buyerName 状态存储购买方名称
+  - handleConfirmSale 函数：减少库存 + 创建售卖单（status: 'completed'）
+
+问题27：缺少售卖单管理界面
+修复：添加"售卖单"Tab（activeMainTab状态）：
+  - 按购买方分组显示售卖记录
+  - 点击展开/收起品类明细（expandedOrderId状态）
+  - 每组有删除和打印按钮
+  - handleDeleteSaleOrder 删除售卖单
+  - handlePrintSaleOrder 打开打印窗口
+
+问题28：打印页面缺少单品折扣和购买方
+修复：重写打印面板：
+  - 添加购买方输入框（printBuyerName状态）
+  - 添加单品折扣（printItemDiscounts状态，每个商品单独设置）
+  - 添加总折扣（printTotalDiscount状态）
+  - printTotalAmount 计算包含单品折扣和总折扣
+
+问题29：软件名需改为"TIAN MST台球器材管理系统"
+修复：
+  - main.ts 窗口title改为"TIAN MST台球器材管理系统"
+  - package.json name 改为"ttian-billiards-inventory"
+  - 侧边栏标题："TIAN MST"
+
+六、当前功能清单
+================================================================================
+✅ 品类管理：新增、编辑、删除品类（左侧面板）
+✅ 货品管理：新增、编辑、删除货品（右侧表格，后台管理模式）
+✅ 图片上传：通过 Electron IPC 保存到本地，file:// 协议显示
+✅ 图片删除：删除货品时自动删除关联的本地图片文件
+✅ 搜索分离：左侧搜索分类，右侧搜索货品
+✅ Excel 导入增强：
+    ✅ 多 Sheet 多选
+    ✅ 逐表字段映射
+    ✅ 嵌入图片提取（支持标准Excel和WPS DISPIMG格式）
+    ✅ Sheet 预览切换
+    ✅ 标题行选择
+    ✅ 内置 Excel 编辑器
+    ✅ 智能过滤
+✅ Excel 导出
+✅ 粘贴导入
+✅ 数据导出/导入
+✅ 列宽拖拽（永久保存到 localStorage）
+✅ 主表格编辑模式
+✅ 库存预警
+✅ 售卖功能：购买方输入 + 确认按钮（减少库存 + 生成售卖单）
+✅ 售卖单Tab：按购买方分组，按品类展开/收起，删除和打印
+✅ 打印面板：单品折扣 + 统一折扣 + 总折扣 + 购买方
+✅ 库存总览：按品类分组显示库存统计
+✅ 数据库备份/恢复
+✅ 本地存储
+✅ 打包：electron-builder 输出 Windows NSIS 安装程序
+✅ 菜单栏已隐藏
+✅ 软件名：TIAN MST台球器材管理系统
+
+七、启动流程
+================================================================================
+开发模式（两个终端）：
+  终端1: pnpm run dev     → 启动 Vite（端口5000）+ tsc --watch 编译主进程
+  终端2: pnpm run start   → 启动 Electron 窗口
+
+生产打包：
+  pnpm install
+  pnpm run build          → vite build + tsc 编译
+  pnpm run dist           → electron-builder 打包 exe
+
+注意：
+- 所有操作必须在 Electron 弹出的桌面窗口中进行
+- 浏览器直接打开 localhost:5000 会缺少 electronAPI，功能不可用
+- Vite 端口是 5000
+
+八、数据存储位置
+================================================================================
+开发环境：项目根目录下自动创建
+  - database/data.json    ← 数据库文件
+  - uploads/              ← 图片文件夹
+
+生产环境（安装后）：
+  Windows: C:\Users\[用户名]\AppData\Roaming\TIAN MST台球器材管理系统\
+    - database/data.json
+    - uploads/
+
+导出文件夹结构：
+  [用户选择的文件夹]/
+    - data.json           ← 完整数据库（品类+货品+订单）
+    - uploads/            ← 所有图片文件
+
+九、关键架构决策
+================================================================================
+1. Firebase 适配器模式
+   保持原 Web 版的 import 语法不变，只替换底层实现。
+
+2. CommonJS 而非 ESM
+   主进程和 preload 必须编译为 CommonJS。
+
+3. pub/sub 数据通知
+   onSnapshot 注册监听器，addDoc/updateDoc/deleteDoc 后触发通知。
+
+4. 图片存储策略
+   上传图片通过 IPC 保存到本地 uploads/ 目录，返回 file:// 路径。
+
+5. 列宽持久化
+   使用 localStorage 保存每列宽度。
+
+6. Excel导入两步流程
+   第一步：选择文件 → 预览表格 → 多选Sheet/选择标题行/编辑数据
+   第二步：逐表字段映射 → 确认导入
+
+7. 售卖流程设计
+   选择货品 → 输入购买方 → 确认售卖（减少库存+生成售卖单）
+   售卖单独立Tab管理，支持展开/收起/删除/打印
+
+8. 打印折扣计算
+   应付 = Σ(单价 × 数量 × (1 - (统一折扣+单品折扣)/100)) × (1 - 总折扣/100)
+
+十、已知限制和注意事项
+================================================================================
+1. webSecurity: false 存在安全风险，但桌面单机应用场景可接受
+2. sandbox: false 是因为 preload 需要 require()，桌面应用可接受
+3. App.tsx 行数较多，未来可考虑拆分组件
+4. 没有用户认证系统（单机应用不需要）
+5. 数据库是 JSON 文件，不适合大量数据（>10000条），但对库存管理足够
+6. WPS DISPIMG图片提取依赖于cellimages.xml格式，部分WPS版本可能不兼容
+
+十一、下载包内容
+================================================================================
+下载地址：通过 Vite 开发服务器提供 /download.zip
+包含文件（排除 node_modules/dist/release/.git/.coze/.cozeproj）
+
+用户操作：
+  1. 下载 zip 文件，解压到 F:\库存管理\
+  2. pnpm install
+  3. pnpm run dev（终端1）
+  4. pnpm run start（终端2）
+  5. 在 Electron 弹出的桌面窗口中操作
+
+十二、AI助手修改指南
+================================================================================
+当你接手修改此项目时，请注意：
+
+1. 必须先阅读本文件了解项目全貌
+2. App.tsx 是最大的文件，修改前务必先读取相关部分
+3. firebase.ts 是适配层，不要尝试替换为真正的 Firebase
+4. 主进程代码必须编译为 CommonJS，不要添加 "type": "module"
+5. preload.ts 通过 contextBridge 暴露API，修改后需同时更新electron.d.ts
+6. 所有UI操作必须在 Electron 窗口中测试，浏览器中功能不可用
+7. 修改完成后更新本文件的相关章节
+8. 提供下载时，重新生成 download.zip 并确认下载链接可用
+
+问题30：已选货品和右边表格滚动未分离
+修复：外层section改为overflow-hidden，右侧表格容器添加独立overflow-y-auto
+
+问题31：编辑保存没有反应
+修复：
+  - 添加startEditingRow函数，进入编辑时初始化rowEdits
+  - handleSaveRowEdits中changes为空时也退出编辑状态
+  - isTableEditMode进入时自动初始化所有filteredCues的rowEdits
+
+问题32：导入表格缺少进度提示
+修复：
+  - 添加importProgress/importProgressText状态
+  - 文件读取、解析、图片提取各阶段更新进度
+  - executeFinalImport中按sheet更新进度
+  - 加载时显示进度条overlay
+
+问题33：编辑模式需切换窗口才能输入
+修复：
+  - 表格编辑模式的Input添加onMouseDown={(e) => e.stopPropagation()}
+  - 防止行点击事件抢夺焦点
+  - 已选货品区的数量输入也添加onMouseDown阻止冒泡
+
+问题34：底部栏调整（去掉购买方+确认，查看详情→出库打印+出库）
+修复：
+  - 移除底部购买方输入框和确认按钮
+  - "查看详情"改为"出库打印"
+  - 新增"出库"按钮（减少库存+生成售卖单，出库时弹出输入购买方）
+  - handleConfirmSale改用prompt输入购买方
+
+问题35：售卖单显示折扣+撤销售卖
+修复：
+  - 售卖单展开详情显示单件折扣和总折扣
+  - 每个货品行显示小计金额
+  - 删除按钮前添加"撤销"按钮（handleReverseSaleOrder恢复库存+删除售卖单）
+  - 删除按钮改为提示"删除后库存不会恢复，如需恢复请使用撤销"
+
+问题36：左上角改为TIAN MST
+修复：侧边栏标题从TTIAN改为TIAN MST
+
+问题37：表格导入图片仍然没有图片
+修复：
+  - 修复extractEmbeddedImages中data.buffer引用问题（使用slice避免共享ArrayBuffer）
+  - 重写WPS DISPIMG映射逻辑：
+    - 解析cellimages.xml中的pic name属性与r:embed的映射
+    - DISPIMG("ID_xxx",1)中的ID_xxx匹配pic的name属性
+    - 三级回退策略：name匹配→cellRef匹配→顺序匹配
+  - executeFinalImport中检测并清除DISPIMG公式文本
+
+================================================================================
+  文档结束
+================================================================================
