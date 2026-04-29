@@ -155,3 +155,9 @@ src/renderer/src/types/
 - `USAGE.md`
 - `BUILD_GUIDE.md`
 - `AGENTS.md`
+
+## 9. 桌面窗口约定
+
+- 顶部主 header 同时承担桌面窗口拖拽区职责。
+- `src/main/main.ts` 中的 `titleBarOverlay.height` 与渲染层 header 高度必须保持一致，当前统一为 `58px`。
+- 标题栏里的交互控件必须标记为 `no-drag` 区域，避免按钮点击被窗口拖动抢占。

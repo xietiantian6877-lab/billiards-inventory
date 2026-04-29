@@ -2429,13 +2429,13 @@ export default function App() {
 
       {/* Main Content Area */}
       <main className="flex-1 flex flex-col bg-[#fdfdfd] min-w-0">
-        <header className="h-[58px] px-6 border-b border-border-main flex items-center justify-between bg-white shrink-0">
-          <div className="title-area flex flex-col justify-center gap-0.5">
-            <div className="flex items-center gap-3">
-              <h2 className="text-lg font-bold text-text-main leading-tight">
+        <header className="app-titlebar h-[58px] pl-6 pr-[160px] border-b border-border-main flex items-center justify-between bg-white shrink-0 gap-4">
+          <div className="title-area min-w-0 flex flex-col justify-center gap-0.5">
+            <div className="flex items-center gap-3 min-w-0">
+              <h2 className="truncate text-lg font-bold text-text-main leading-tight">
                 {activeMainTab === 'orders' ? '售卖单' : (selectedInventoryGroupKey ? `${selectedInventoryGroup?.model || ''} / ${selectedInventoryGroup?.style || ''}` : (inventoryView ? '库存总览' : '商品实时看板'))}
               </h2>
-              <div className="flex items-center border border-border-main rounded-lg overflow-hidden">
+              <div className="titlebar-no-drag flex items-center border border-border-main rounded-lg overflow-hidden">
                 <button 
                   className={cn("px-3 py-1 text-[12px] font-medium transition-colors", activeMainTab === 'inventory' ? 'bg-primary text-white' : 'bg-white text-text-muted hover:bg-gray-50')}
                   onClick={() => setActiveMainTab('inventory')}
@@ -2452,7 +2452,7 @@ export default function App() {
                 : (inventoryView ? '按型号 / 款式分类，点击进入查看具体名称与库存，库存编辑会自动同步。' : `当前品类: ${selectedBrandId ? brands.find(b => b.id === selectedBrandId)?.name : '全部品类'} | 总计 ${filteredCues.length} 个货品`)}
             </p>
           </div>
-          <div className="flex items-center gap-3 justify-end min-w-0">
+          <div className="titlebar-no-drag flex items-center gap-3 justify-end min-w-0 shrink-0">
             {activeMainTab === 'inventory' && !inventoryView && (
               <Button variant="ghost" onClick={() => setIsAdminMode(!isAdminMode)} className="bg-white border border-border-main hover:bg-gray-50 flex items-center gap-2 px-3 py-2 text-[12px]">
                 <Settings className={cn("w-4 h-4", isAdminMode && "text-primary animate-pulse")} />
@@ -3897,7 +3897,6 @@ export default function App() {
     </div>
   );
 }
-
 
 
 

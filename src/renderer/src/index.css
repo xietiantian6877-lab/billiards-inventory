@@ -8,6 +8,22 @@
   body {
     @apply font-sans antialiased bg-bg-app text-text-main;
   }
+  .app-titlebar {
+    -webkit-app-region: drag;
+    user-select: none;
+  }
+  .titlebar-no-drag,
+  .titlebar-no-drag * {
+    -webkit-app-region: no-drag;
+  }
+  .app-titlebar button,
+  .app-titlebar input,
+  .app-titlebar select,
+  .app-titlebar textarea,
+  .app-titlebar a,
+  .app-titlebar label {
+    -webkit-app-region: no-drag;
+  }
   /* 主内容区域隐藏滚动条 */
   .main-scroll-hide {
     scrollbar-width: none;

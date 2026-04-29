@@ -272,3 +272,9 @@ release/
 - `QUICKSTART.md`
 - `USAGE.md`
 - `BUILD_GUIDE.md`
+
+## 13. 桌面标题栏排错
+
+- 打包版窗口顶部拖不动时，先检查 `src/main/main.ts` 中的 `titleBarStyle` 和 `titleBarOverlay` 是否仍然存在。
+- 再检查 `src/renderer/src/index.css` 里的 `.app-titlebar` 与 `.titlebar-no-drag` 是否被删除或覆盖。
+- 渲染层顶部主 header 的高度需要和主进程 `titleBarOverlay.height` 保持一致，当前为 `58px`。
