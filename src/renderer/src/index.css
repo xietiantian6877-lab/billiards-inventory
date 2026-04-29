@@ -1,0 +1,92 @@
+@import url('https://fonts.googleapis.cn/css2?family=Inter:ital,opsz,wght@0,14..32,100..900;1,14..32,100..900&family=JetBrains+Mono:ital,wght@0,100..800;1,100..800&display=swap');
+
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  body {
+    @apply font-sans antialiased bg-bg-app text-text-main;
+  }
+  /* 主内容区域隐藏滚动条 */
+  .main-scroll-hide {
+    scrollbar-width: none;
+    -ms-overflow-style: none;
+  }
+  .main-scroll-hide::-webkit-scrollbar {
+    display: none;
+  }
+  /* 导入表格和看板保留细滚动条 */
+  .scroll-thin {
+    scrollbar-width: thin;
+    scrollbar-color: #c1c1c1 transparent;
+  }
+  .scroll-thin::-webkit-scrollbar {
+    display: block;
+    width: 6px;
+    height: 6px;
+  }
+  .scroll-thin::-webkit-scrollbar-track {
+    background: transparent;
+  }
+  .scroll-thin::-webkit-scrollbar-thumb {
+    background: #c1c1c1;
+    border-radius: 3px;
+  }
+  .scroll-thin::-webkit-scrollbar-thumb:hover {
+    background: #999;
+  }
+}
+
+.excel-grid {
+  @apply border-collapse w-full text-[12px] bg-white overflow-hidden shadow-sm;
+}
+
+.excel-grid th {
+  @apply bg-[#f1f5f9] text-text-muted py-3 px-4 text-left font-semibold border-b border-border-main uppercase tracking-wider;
+  position: relative;
+  user-select: none;
+}
+
+.excel-grid th .resize-handle {
+  position: absolute;
+  right: 0;
+  top: 0;
+  bottom: 0;
+  width: 6px;
+  cursor: col-resize;
+  z-index: 1;
+}
+
+.excel-grid th .resize-handle:hover,
+.excel-grid th .resize-handle.resizing {
+  background: rgba(59, 130, 246, 0.3);
+}
+
+.excel-grid td {
+  @apply border-b border-border-main py-2.5 px-4 align-middle bg-white;
+}
+
+.category-item {
+  @apply flex justify-between items-center p-2.5 px-3 text-[13px] cursor-pointer transition-colors mb-0.5;
+}
+
+.category-item.active {
+  @apply bg-[#eff6ff] text-primary font-semibold;
+}
+
+.category-item:not(.active):hover {
+  @apply bg-[#f1f5f9];
+}
+
+.btn-theme {
+  @apply px-4 py-2 text-[13px] font-medium transition-all flex items-center gap-2 cursor-pointer border border-border-main bg-white hover:bg-gray-50;
+}
+
+.btn-theme-primary {
+  @apply bg-primary text-white border-primary hover:bg-blue-700;
+}
+
+.order-bar-theme {
+  @apply bg-[#1e293b] text-white px-6 py-4 flex items-center justify-between;
+}
