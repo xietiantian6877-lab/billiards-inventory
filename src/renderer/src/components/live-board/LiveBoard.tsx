@@ -6,8 +6,10 @@ import { cn } from '../../lib/cn';
 import { Button } from '../ui/Button';
 import { Input } from '../ui/Input';
 
-const BASE_ROW_HEIGHT = 112;
+const BASE_ROW_HEIGHT = 76;
 const OVERSCAN = 8;
+const ROW_VERTICAL_CHROME = 18;
+const MAX_ROW_IMAGE_WIDTH = 280;
 
 type ColumnKey = 'image' | 'name' | 'model' | 'tipDiameter' | 'stock' | 'alert' | 'price' | 'actions';
 
@@ -103,6 +105,9 @@ const LiveBoardRow = memo(function LiveBoardRow({
   onSaveRowEdits,
   onToggleCue,
   rowEdits,
+  rowHeight,
+  rowImageHeight,
+  rowImageWidth,
   rowScale,
   showActionColumn,
   onRowMouseDown,
@@ -122,6 +127,9 @@ const LiveBoardRow = memo(function LiveBoardRow({
   onSaveRowEdits: (id: string) => void;
   onToggleCue: (id: string) => void;
   rowEdits: Record<string, Partial<Cue>>;
+  rowHeight: number;
+  rowImageHeight: number;
+  rowImageWidth: number;
   rowScale: number;
   showActionColumn: boolean;
   onRowMouseDown: (cue: Cue, rowIndex: number, e: React.MouseEvent<HTMLDivElement>) => void;
@@ -130,29 +138,28 @@ const LiveBoardRow = memo(function LiveBoardRow({
   const currentImageUrl = isEditingThisRow
     ? (rowEdits[cue.id]?.imageUrl || cue.imageUrl || '')
     : (cue.imageUrl || '');
-  const imageWidth = Math.max(86, Math.round((getColumnWidth('image') - 18) * rowScale));
-  const imageHeight = Math.max(62, Math.round(imageWidth * 0.72));
-  const stockBarWidth = Math.max(72, getColumnWidth('stock') - 54);
   const alertMeta = getAlertMeta(cue.stock || 0);
 
   return (
     <div
       data-live-board-row-index={cueIndex}
-      className="px-2 py-2"
+      className="box-border select-none px-2 py-1.5"
+      style={!isEditingThisRow ? { height: rowHeight } : undefined}
       onMouseDown={(e) => onRowMouseDown(cue, cueIndex, e)}
     >
         <div
           className={cn(
-          'grid rounded-[12px] border border-slate-200 text-[12px] transition-colors',
+          'grid h-full rounded-[12px] border border-slate-200 text-[12px] transition-colors',
           isSelected ? 'border-[#b7ccf9] bg-[#dce9ff]' : 'bg-white hover:bg-slate-50/80',
         )}
         style={{ gridTemplateColumns }}
       >
-        <div className="flex items-center border-r border-slate-200 px-3 py-3">
+        <div className="flex min-w-0 items-center overflow-hidden border-r border-slate-200 px-3 py-2.5">
           <button
             type="button"
-            className="flex items-center justify-center overflow-hidden bg-white"
-            style={{ width: imageWidth, height: imageHeight }}
+            className="flex h-full w-full max-w-full select-none items-center justify-center overflow-hidden bg-white"
+            style={{ maxWidth: rowImageWidth, height: rowImageHeight }}
+            onMouseDown={(e) => e.preventDefault()}
             onClick={(e) => {
               e.stopPropagation();
               onImageOpen(cue);
@@ -163,7 +170,9 @@ const LiveBoardRow = memo(function LiveBoardRow({
               <img
                 src={currentImageUrl}
                 alt={cue.name || cue.model}
-                className="h-full w-full object-contain"
+                className="pointer-events-none max-h-full max-w-full select-none object-contain"
+                draggable={false}
+                onDragStart={(e) => e.preventDefault()}
                 referrerPolicy="no-referrer"
               />
             ) : (
@@ -172,7 +181,7 @@ const LiveBoardRow = memo(function LiveBoardRow({
           </button>
         </div>
 
-        <div className="border-r border-slate-200 px-3 py-3">
+        <div className="min-w-0 overflow-hidden border-r border-slate-200 px-3 py-2.5">
           {isEditingThisRow ? (
             <Input
               value={rowEdits[cue.id]?.name || cue.name || ''}
@@ -180,11 +189,11 @@ const LiveBoardRow = memo(function LiveBoardRow({
               data-no-row-select="true"
             />
           ) : (
-            <div className="font-semibold leading-6 text-text-main">{cue.name || '未命名货品'}</div>
+            <div className="select-none break-words font-semibold leading-6 text-text-main">{cue.name || '未命名货品'}</div>
           )}
         </div>
 
-        <div className="border-r border-slate-200 px-3 py-3">
+        <div className="min-w-0 overflow-hidden border-r border-slate-200 px-3 py-2.5">
           {isEditingThisRow ? (
             <div className="space-y-2" data-no-row-select="true">
               <Input
@@ -199,14 +208,14 @@ const LiveBoardRow = memo(function LiveBoardRow({
               />
             </div>
           ) : (
-            <div className="space-y-1">
-              <div className="leading-5 text-text-main">{cue.model || '-'}</div>
-              <div className="text-[11px] leading-5 text-text-muted">{cue.style || '-'}</div>
+            <div className="space-y-1 select-none overflow-hidden">
+              <div className="break-words leading-5 text-text-main">{cue.model || '-'}</div>
+              <div className="break-words text-[11px] leading-5 text-text-muted">{cue.style || '-'}</div>
             </div>
           )}
         </div>
 
-        <div className="border-r border-slate-200 px-3 py-3">
+        <div className="min-w-0 overflow-hidden border-r border-slate-200 px-3 py-2.5">
           {isEditingThisRow ? (
             <Input
               value={rowEdits[cue.id]?.tipDiameter || cue.tipDiameter || ''}
@@ -215,11 +224,11 @@ const LiveBoardRow = memo(function LiveBoardRow({
               data-no-row-select="true"
             />
           ) : (
-            <div className="leading-6 text-text-main">{cue.tipDiameter || '-'}</div>
+            <div className="select-none leading-6 text-text-main">{cue.tipDiameter || '-'}</div>
           )}
         </div>
 
-        <div className="border-r border-slate-200 px-3 py-3">
+        <div className="min-w-0 overflow-hidden border-r border-slate-200 px-3 py-2.5">
           {isEditingThisRow ? (
             <Input
               type="number"
@@ -229,8 +238,8 @@ const LiveBoardRow = memo(function LiveBoardRow({
               data-no-row-select="true"
             />
           ) : (
-            <div className="flex items-center gap-2">
-              <div className="h-2 overflow-hidden bg-[#e2e8f0]" style={{ width: stockBarWidth }}>
+            <div className="flex min-w-0 select-none items-center gap-2">
+              <div className="h-2 min-w-0 flex-1 overflow-hidden bg-[#e2e8f0]">
                 <div
                   className="h-full"
                   style={{
@@ -244,13 +253,13 @@ const LiveBoardRow = memo(function LiveBoardRow({
           )}
         </div>
 
-        <div className="border-r border-slate-200 px-3 py-3">
-          <span className={cn('inline-flex rounded-md border px-2 py-0.5 text-[11px]', alertMeta.className)}>
+        <div className="min-w-0 overflow-hidden border-r border-slate-200 px-3 py-2.5">
+          <span className={cn('inline-flex select-none rounded-md border px-2 py-0.5 text-[11px]', alertMeta.className)}>
             {alertMeta.label}
           </span>
         </div>
 
-        <div className="border-r border-slate-200 px-3 py-3 font-mono">
+        <div className="min-w-0 overflow-hidden border-r border-slate-200 px-3 py-2.5 font-mono">
           {isEditingThisRow ? (
             <Input
               type="number"
@@ -265,7 +274,7 @@ const LiveBoardRow = memo(function LiveBoardRow({
         </div>
 
         {showActionColumn && (
-          <div className="px-3 py-3" data-no-row-select="true">
+          <div className="min-w-0 overflow-hidden px-3 py-2.5" data-no-row-select="true">
             {editingRowId === cue.id ? (
               <div className="flex flex-col gap-2">
                 <Button type="button" variant="primary" className="px-3 py-1 text-[12px]" onClick={() => onSaveRowEdits(cue.id)}>
@@ -348,7 +357,7 @@ function SelectedCueCard({
 }) {
   return (
     <div className="px-4 py-3">
-      <div className="rounded-[14px] border border-slate-200 bg-white px-4 py-3">
+      <div className="select-none overflow-hidden rounded-[14px] border border-slate-200 bg-white px-4 py-3">
         <div className="flex items-start justify-between gap-3">
           <div className="min-w-0 flex-1">
             <div className="break-words text-[14px] font-semibold leading-5 text-text-main">{cue.name || cue.model || '未命名货品'}</div>
@@ -364,18 +373,21 @@ function SelectedCueCard({
         </div>
 
         <div className="mt-2 grid min-w-0 grid-cols-[1fr_92px] gap-3">
-          <div className="min-w-0">
+          <div className="min-w-0 overflow-hidden">
             <div className="flex h-[76px] items-center justify-start overflow-hidden bg-white">
               <button
                 type="button"
-                className="flex h-full w-full items-center justify-start overflow-hidden"
+                className="flex h-full w-full max-w-full select-none items-center justify-start overflow-hidden"
+                onMouseDown={(e) => e.preventDefault()}
                 onClick={() => onImageOpen(cue)}
               >
                 {cue.imageUrl ? (
                   <img
                     src={cue.imageUrl}
                     alt={cue.name || cue.model}
-                    className="h-full w-full object-contain object-left"
+                    className="pointer-events-none max-h-full max-w-full select-none object-contain object-left"
+                    draggable={false}
+                    onDragStart={(e) => e.preventDefault()}
                     referrerPolicy="no-referrer"
                   />
                 ) : (
@@ -484,8 +496,6 @@ export function LiveBoard({
   const [selectionOverlayVisible, setSelectionOverlayVisible] = useState(false);
   const [rowScale, setRowScale] = useState(1);
 
-  const rowHeight = Math.round(BASE_ROW_HEIGHT * rowScale);
-
   const columnWidths = {
     image: getColumnWidth('image'),
     name: getColumnWidth('name'),
@@ -497,15 +507,22 @@ export function LiveBoard({
     actions: getColumnWidth('actions'),
   };
 
+  const rowImageWidth = Math.min(MAX_ROW_IMAGE_WIDTH, Math.max(72, Math.round((columnWidths.image - 18) * rowScale)));
+  const rowImageHeight = Math.max(42, Math.round(44 * rowScale));
+  const rowHeight = Math.max(
+    Math.round(BASE_ROW_HEIGHT * rowScale),
+    rowImageHeight + ROW_VERTICAL_CHROME,
+  );
+
   const gridTemplateColumns = [
-    `${columnWidths.image}fr`,
-    `${columnWidths.name}fr`,
-    `${columnWidths.model}fr`,
-    `${columnWidths.tipDiameter}fr`,
-    `${columnWidths.stock}fr`,
-    `${columnWidths.alert}fr`,
-    `${columnWidths.price}fr`,
-    ...(showActionColumn ? [`${columnWidths.actions}fr`] : []),
+    `minmax(0, ${columnWidths.image}fr)`,
+    `minmax(0, ${columnWidths.name}fr)`,
+    `minmax(0, ${columnWidths.model}fr)`,
+    `minmax(0, ${columnWidths.tipDiameter}fr)`,
+    `minmax(0, ${columnWidths.stock}fr)`,
+    `minmax(0, ${columnWidths.alert}fr)`,
+    `minmax(0, ${columnWidths.price}fr)`,
+    ...(showActionColumn ? [`minmax(0, ${columnWidths.actions}fr)`] : []),
   ].join(' ');
 
   const startIndex = virtualizationEnabled
@@ -541,8 +558,8 @@ export function LiveBoard({
       if (!event.ctrlKey) return;
       event.preventDefault();
       setRowScale((prev) => {
-        const delta = event.deltaY > 0 ? -0.08 : 0.08;
-        return Math.min(1.45, Math.max(0.82, Number((prev + delta).toFixed(2))));
+        const delta = event.deltaY > 0 ? -0.12 : 0.12;
+        return Math.min(1.55, Math.max(0.68, Number((prev + delta).toFixed(2))));
       });
     };
 
@@ -666,7 +683,7 @@ export function LiveBoard({
 
   return (
     <div className="flex h-full min-h-0 gap-4">
-      {showSelectionSidebar && !selectionOverlayVisible && selectedCueIds.size > 0 && (
+      {showSelectionSidebar && selectedCueIds.size > 0 && (
         <aside className="flex h-full min-h-0 w-[340px] shrink-0 flex-col border border-slate-200 bg-white">
           <div className="flex items-center justify-between border-b border-slate-200 px-4 py-3">
             <div>
@@ -701,9 +718,9 @@ export function LiveBoard({
       )}
 
       <section ref={outerRef} className="relative flex min-h-0 min-w-0 flex-1 flex-col border border-slate-200 bg-white">
-        <div className="border-b border-slate-200 px-4 py-3">
+        <div className="border-b border-slate-200 px-4 py-1.5">
           <div className="flex flex-col gap-3 xl:flex-row xl:items-center xl:justify-between">
-            <div className="space-y-1 text-[12px] text-text-muted">
+            <div className="space-y-0.5 text-[11px] text-text-muted">
               <div>
                 已选择 {effectiveSelectedIds.size} / {visibleCount} 项
               </div>
@@ -785,14 +802,17 @@ export function LiveBoard({
                 onEditRow={onEditRow}
                 onImageOpen={onImageOpen}
                 onRowFieldChange={onRowFieldChange}
-                onRowImageUpload={onRowImageUpload}
-                onRowMouseDown={handleRowMouseDown}
-                onSaveRowEdits={onSaveRowEdits}
-                onToggleCue={onToggleCue}
-                rowEdits={rowEdits}
-                rowScale={rowScale}
-                showActionColumn={showActionColumn}
-              />
+              onRowImageUpload={onRowImageUpload}
+              onRowMouseDown={handleRowMouseDown}
+              onSaveRowEdits={onSaveRowEdits}
+              onToggleCue={onToggleCue}
+              rowEdits={rowEdits}
+              rowHeight={rowHeight}
+              rowImageHeight={rowImageHeight}
+              rowImageWidth={rowImageWidth}
+              rowScale={rowScale}
+              showActionColumn={showActionColumn}
+            />
             ))}
 
             {bottomSpacerHeight > 0 && <div style={{ height: bottomSpacerHeight }} />}

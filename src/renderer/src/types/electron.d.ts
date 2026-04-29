@@ -38,7 +38,7 @@ export interface ElectronAPI {
     backup: () => Promise<{ success: boolean; path?: string; error?: string }>;
     restore: () => Promise<{ success: boolean; error?: string }>;
     exportAll: () => Promise<{ success: boolean; path?: string; error?: string }>;
-    importAll: () => Promise<{ success: boolean; importedBrands?: number; importedCues?: number; importedImages?: number; error?: string }>;
+    importAll: () => Promise<{ success: boolean; importedBrands?: number; importedCues?: number; importedOrders?: number; importedImages?: number; error?: string }>;
   };
 }
 

@@ -51,6 +51,20 @@ import * as XLSX from 'xlsx';
 
 // --- Main App ---
 
+type OrderPrintMode = 'sale' | 'outbound';
+
+interface PrintPreviewItem {
+  id: string;
+  name: string;
+  model: string;
+  brand: string;
+  quantity: number;
+  price: number;
+  discount: number;
+  note: string;
+  imageUrl: string;
+}
+
 export default function App() {
   const [brands, setBrands] = useState<Brand[]>([]);
   const [cues, setCues] = useState<Cue[]>([]);
@@ -89,12 +103,9 @@ export default function App() {
   const resizingRef = React.useRef<{ colKey: string; startX: number; startWidth: number } | null>(null);
 
   const getDetailColumnWidth = (colKey: string) => columnWidths[colKey] ?? DETAIL_DEFAULT_WIDTHS[colKey] ?? 100;
-  const getLiveBoardColumnWidth = (colKey: string) => {
-    const fallback = colKey === 'image' && selectedCueIds.size > 0
-      ? LIVE_BOARD_DEFAULT_WIDTHS.image * 2
-      : (LIVE_BOARD_DEFAULT_WIDTHS[colKey] ?? DETAIL_DEFAULT_WIDTHS[colKey] ?? 100);
-    return columnWidths[colKey] ?? fallback;
-  };
+  const getLiveBoardColumnWidth = (colKey: string) => (
+    columnWidths[colKey] ?? LIVE_BOARD_DEFAULT_WIDTHS[colKey] ?? DETAIL_DEFAULT_WIDTHS[colKey] ?? 100
+  );
 
   const handleResizeStart = (colKey: string, e: React.MouseEvent, startFromWidth?: number) => {
     e.preventDefault();
@@ -139,6 +150,7 @@ export default function App() {
   const [printItemDiscounts, setPrintItemDiscounts] = useState<Record<string, number>>({}); // cueId -> discount%
   const [printTotalDiscount, setPrintTotalDiscount] = useState<number>(0);
   const [printBuyerName, setPrintBuyerName] = useState<string>('');
+  const [pendingPrintOrder, setPendingPrintOrder] = useState<Order | null>(null);
   const [isImportModalOpen, setIsImportModalOpen] = useState(false);
   const [importProgress, setImportProgress] = useState(0); // 0-100 导入进度
   const [importProgressText, setImportProgressText] = useState('');
@@ -162,7 +174,9 @@ export default function App() {
   const [rawSheetData, setRawSheetData] = useState<any[][]>([]);
   const [isExcelEditMode, setIsExcelEditMode] = useState(false);
   const [excelEditData, setExcelEditData] = useState<any[][]>([]);
+  const excelImportInputRef = React.useRef<HTMLInputElement | null>(null);
   const importPreviewScrollRef = React.useRef<HTMLDivElement | null>(null);
+  const importProgressResetTimerRef = React.useRef<number | null>(null);
   // 主表格编辑模式（V2内置Excel编辑器）
   const [isTableEditMode, setIsTableEditMode] = useState(false);
   
@@ -195,6 +209,45 @@ export default function App() {
     if (failCount > 0) {
       alert(`保存完成：成功 ${successCount} 条，失败 ${failCount} 条`);
     }
+  };
+
+  const clearImportProgressResetTimer = () => {
+    if (importProgressResetTimerRef.current !== null) {
+      window.clearTimeout(importProgressResetTimerRef.current);
+      importProgressResetTimerRef.current = null;
+    }
+  };
+
+  const scheduleImportProgressReset = () => {
+    clearImportProgressResetTimer();
+    importProgressResetTimerRef.current = window.setTimeout(() => {
+      setImportProgress(0);
+      setImportProgressText('');
+      importProgressResetTimerRef.current = null;
+    }, 1500);
+  };
+
+  const clearExcelImportInput = () => {
+    if (excelImportInputRef.current) {
+      excelImportInputRef.current.value = '';
+    }
+  };
+
+  const resetExcelImportSession = () => {
+    setIsImportModalOpen(false);
+    setImportData(null);
+    setWorkbookData(null);
+    setSheetNames([]);
+    setSelectedSheets(new Set());
+    setPreviewSheet('');
+    setHeaderRowIndex(0);
+    setRawSheetData([]);
+    setIsExcelEditMode(false);
+    setExcelEditData([]);
+    setPerSheetMapping({});
+    setMappingSheetIndex(0);
+    setAllSheetsRawData({});
+    setEmbeddedImages({});
   };
 
   // Auth listener
@@ -268,6 +321,12 @@ export default function App() {
     };
   }, [isImportModalOpen, rawSheetData, excelEditData, isExcelEditMode]);
 
+  useEffect(() => {
+    return () => {
+      clearImportProgressResetTimer();
+    };
+  }, []);
+
   // --- Handlers ---
   
   const prepareImportData = (rows: any[]) => {
@@ -321,7 +380,27 @@ export default function App() {
     try {
       const result = await window.electronAPI.database.importAll();
       if (result.success) {
-        alert(`导入成功！\n新增品类：${result.importedBrands} 个\n新增货品：${result.importedCues} 个\n导入图片：${result.importedImages} 张`);
+        if (window.electronAPI?.brands?.getAll && window.electronAPI?.cues?.getAll && window.electronAPI?.orders?.getAll) {
+          const [nextBrands, nextCues, nextOrders] = await Promise.all([
+            window.electronAPI.brands.getAll(),
+            window.electronAPI.cues.getAll(),
+            window.electronAPI.orders.getAll(),
+          ]);
+          setBrands(nextBrands as Brand[]);
+          setCues(nextCues as Cue[]);
+          setSaleOrders(nextOrders as Order[]);
+        }
+
+        const importedBrands = result.importedBrands ?? 0;
+        const importedCues = result.importedCues ?? 0;
+        const importedOrders = result.importedOrders ?? 0;
+        const importedImages = result.importedImages ?? 0;
+
+        if (importedBrands === 0 && importedCues === 0 && importedOrders === 0 && importedImages === 0) {
+          alert('导入完成，但没有新增数据。\n如果你导入的是同一份已经存在的数据，系统会自动去重，所以界面看起来会像“没反应”。');
+        } else {
+          alert(`导入成功！\n新增品类：${importedBrands} 个\n新增货品：${importedCues} 个\n新增售卖单：${importedOrders} 张\n导入图片：${importedImages} 张`);
+        }
       } else {
         alert('导入失败：' + (result.error || '未知错误'));
       }
@@ -334,65 +413,89 @@ export default function App() {
 
   const handleExcelUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
-    if (!file) return;
-
-    if (file.size > 500 * 1024 * 1024) {
-      alert(`文件太大啦 (${(file.size / 1024 / 1024).toFixed(1)}MB)！上限500MB。`);
-      e.target.value = '';
+    if (!file) {
+      clearExcelImportInput();
       return;
     }
 
+    if (file.size > 500 * 1024 * 1024) {
+      alert(`文件太大啦 (${(file.size / 1024 / 1024).toFixed(1)}MB)！上限500MB。`);
+      clearExcelImportInput();
+      return;
+    }
+
+    clearImportProgressResetTimer();
+    resetExcelImportSession();
+    setImportProgress(0);
+    setImportProgressText('');
+
     const reader = new FileReader();
+    reader.onerror = () => {
+      console.error('读取表格文件失败');
+      alert('读取表格失败，请重试');
+      clearExcelImportInput();
+      setImportProgress(0);
+      setImportProgressText('');
+    };
     reader.onload = async (event) => {
-      setImportProgress(5);
-      setImportProgressText('读取文件...');
-      // 让React先渲染进度条
-      await new Promise(r => setTimeout(r, 50));
-      const data = new Uint8Array(event.target?.result as ArrayBuffer);
-      setImportProgress(15);
-      setImportProgressText('解析表格...');
-      await new Promise(r => setTimeout(r, 50));
-      const wb = XLSX.read(data, { type: 'array' });
-      const names = wb.SheetNames;
-      setWorkbookData(wb);
-      setSheetNames(names);
-      // 默认选中第一个sheet，预览第一个
-      setSelectedSheets(new Set([names[0]]));
-      setPreviewSheet(names[0]);
-      setIsExcelEditMode(false);
-      // 缓存所有sheet的原始数据
-      setImportProgress(30);
-      setImportProgressText('加载数据...');
-      await new Promise(r => setTimeout(r, 50));
-      const allRaw: Record<string, any[][]> = {};
-      names.forEach(name => {
-        const ws = wb.Sheets[name];
-        allRaw[name] = XLSX.utils.sheet_to_json(ws, { header: 1, defval: '' });
-      });
-      setAllSheetsRawData(allRaw);
-      // 提取嵌入图片
-      setImportProgress(50);
-      setImportProgressText('提取嵌入图片...');
-      await new Promise(r => setTimeout(r, 50));
-      await extractEmbeddedImages(data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength), wb);
-      setImportProgress(90);
-      setImportProgressText('准备界面...');
-      await new Promise(r => setTimeout(r, 50));
-      // 图片提取完成后再加载sheet数据和打开模态框
-      loadSheetData(wb, names[0]);
-      setImportProgress(100);
-      setImportProgressText('加载完成！');
-      // 短暂展示完成后自动隐藏
-      setTimeout(() => { setImportProgress(0); setImportProgressText(''); }, 1500);
+      try {
+        setImportProgress(5);
+        setImportProgressText('读取文件...');
+        // 让React先渲染进度条
+        await new Promise(r => setTimeout(r, 50));
+        const data = new Uint8Array(event.target?.result as ArrayBuffer);
+        setImportProgress(15);
+        setImportProgressText('解析表格...');
+        await new Promise(r => setTimeout(r, 50));
+        const wb = XLSX.read(data, { type: 'array' });
+        const names = wb.SheetNames;
+        setWorkbookData(wb);
+        setSheetNames(names);
+        // 默认选中第一个sheet，预览第一个
+        setSelectedSheets(new Set([names[0]]));
+        setPreviewSheet(names[0]);
+        setIsExcelEditMode(false);
+        // 缓存所有sheet的原始数据
+        setImportProgress(30);
+        setImportProgressText('加载数据...');
+        await new Promise(r => setTimeout(r, 50));
+        const allRaw: Record<string, any[][]> = {};
+        names.forEach(name => {
+          const ws = wb.Sheets[name];
+          allRaw[name] = XLSX.utils.sheet_to_json(ws, { header: 1, defval: '' });
+        });
+        setAllSheetsRawData(allRaw);
+        // 提取嵌入图片
+        setImportProgress(50);
+        setImportProgressText('提取嵌入图片...');
+        await new Promise(r => setTimeout(r, 50));
+        await extractEmbeddedImages(data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength), wb);
+        setImportProgress(90);
+        setImportProgressText('准备界面...');
+        await new Promise(r => setTimeout(r, 50));
+        // 图片提取完成后再加载sheet数据和打开模态框
+        loadSheetData(wb, names[0]);
+        setImportProgress(100);
+        setImportProgressText('加载完成！');
+        scheduleImportProgressReset();
+      } catch (error) {
+        console.error('导入表格失败:', error);
+        alert('导入表格失败，请检查文件内容后重试');
+        setImportProgress(0);
+        setImportProgressText('');
+      } finally {
+        clearExcelImportInput();
+      }
     };
     reader.readAsArrayBuffer(file);
   };
 
   const loadSheetData = (wb: XLSX.WorkBook, sheetName: string) => {
-    const ws = wb.Sheets[sheetName];
-    // 获取原始二维数组数据（包含合并单元格信息）
-    const rawData: any[][] = XLSX.utils.sheet_to_json(ws, { header: 1, defval: '' });
-    setRawSheetData(rawData);
+    const cachedRawData = allSheetsRawData[sheetName];
+    const rawData: any[][] = cachedRawData
+      ? cachedRawData.map(row => [...row])
+      : XLSX.utils.sheet_to_json(wb.Sheets[sheetName], { header: 1, defval: '' });
+    setRawSheetData(rawData.map(row => [...row]));
     setHeaderRowIndex(0);
     setExcelEditData(rawData.map(row => [...row]));
     setIsImportModalOpen(true);
@@ -497,6 +600,22 @@ export default function App() {
 
   const handleConfirmImportConfig = async () => {
     if (!workbookData) return;
+
+    const editedPreviewSheetData = excelEditData.map(row => [...row]);
+    const effectiveAllSheetsRawData =
+      isExcelEditMode && previewSheet
+        ? {
+            ...allSheetsRawData,
+            [previewSheet]: editedPreviewSheetData,
+          }
+        : allSheetsRawData;
+
+    if (isExcelEditMode && previewSheet) {
+      setRawSheetData(editedPreviewSheetData.map(row => [...row]));
+      setExcelEditData(editedPreviewSheetData.map(row => [...row]));
+      setAllSheetsRawData(effectiveAllSheetsRawData);
+      setIsExcelEditMode(false);
+    }
     
     // 为每个选中Sheet自动检测列映射
     const targetFields = [
@@ -510,7 +629,7 @@ export default function App() {
 
     const autoMapping: Record<string, Record<string, number | null>> = {};
     for (const sheetName of selectedSheets) {
-      const rawData = allSheetsRawData[sheetName];
+      const rawData = effectiveAllSheetsRawData[sheetName];
       if (!rawData || rawData.length <= headerRowIndex) {
         autoMapping[sheetName] = {};
         continue;
@@ -554,13 +673,15 @@ export default function App() {
   };
 
   // 获取当前映射sheet的标题行列文字
-  const getCurrentMappingSheetHeaders = (): string[] => {
+  const getCurrentMappingSheetHeaders = (): Array<{ index: number; label: string }> => {
     const sheetArr = Array.from(selectedSheets);
     if (mappingSheetIndex >= sheetArr.length) return [];
     const sheetName = sheetArr[mappingSheetIndex];
     const rawData = allSheetsRawData[sheetName];
     if (!rawData || rawData.length <= headerRowIndex) return [];
-    return rawData[headerRowIndex].map((cell: any) => String(cell || '').trim()).filter((h: string) => h !== '');
+    return rawData[headerRowIndex]
+      .map((cell: any, index: number) => ({ index, label: String(cell || '').trim() }))
+      .filter(({ label }) => label !== '');
   };
 
   // 执行最终导入（所有sheet映射完成后）
@@ -697,7 +818,15 @@ export default function App() {
   };
 
   const handleApplyExcelEdits = () => {
-    setRawSheetData(excelEditData.map(row => [...row]));
+    const nextRawData = excelEditData.map(row => [...row]);
+    setRawSheetData(nextRawData.map(row => [...row]));
+    setExcelEditData(nextRawData.map(row => [...row]));
+    if (previewSheet) {
+      setAllSheetsRawData(prev => ({
+        ...prev,
+        [previewSheet]: nextRawData.map(row => [...row]),
+      }));
+    }
     setIsExcelEditMode(false);
   };
 
@@ -1778,12 +1907,105 @@ export default function App() {
   const [printShowImages, setPrintShowImages] = useState(true);
   const [printImageWidth, setPrintImageWidth] = useState(60);
   const [printSelectedItemId, setPrintSelectedItemId] = useState<string | null>(null);
+  const [printPreviewVariant, setPrintPreviewVariant] = useState<OrderPrintMode>('sale');
+  const [printPreviewOrder, setPrintPreviewOrder] = useState<Order | null>(null);
+
+  const getPrintItemsPerPage = (pageSize: 'A4' | 'A3' | 'Letter', withImages: boolean) => {
+    if (withImages) {
+      if (pageSize === 'A3') return 16;
+      if (pageSize === 'Letter') return 10;
+      return 9;
+    }
+    if (pageSize === 'A3') return 28;
+    if (pageSize === 'Letter') return 18;
+    return 16;
+  };
+
+  const getPrintBottomTolerance = (withImages: boolean) => (withImages ? 98 : 70);
+
+  const calculateOrderFinalTotal = (order: Order) => {
+    const itemTotal = order.items.reduce((sum, item) => {
+      const unitPrice = Number(item.price) || 0;
+      const quantity = Number(item.quantity) || 0;
+      const discount = Math.max(0, Math.min(Number(item.discount) || 0, 100));
+      return sum + unitPrice * quantity * (1 - discount / 100);
+    }, 0);
+
+    const totalDiscount = Math.max(0, Math.min(Number(order.totalDiscount) || 0, 100));
+    return itemTotal * (1 - totalDiscount / 100);
+  };
+
+  const totalAmount = useMemo(() => {
+    return Object.entries(orderItems).reduce<number>((sum, [id, qty]) => {
+      const cue = cues.find(c => c.id === id);
+      return sum + (Number(cue?.price) || 0) * (Number(qty) || 0);
+    }, 0);
+  }, [orderItems, cues]);
+
+  const printTotalAmount = useMemo(() => {
+    return Array.from(printCueIds).reduce<number>((sum, id) => {
+      const cue = cues.find(c => c.id === id);
+      const qty = Number(orderItems[id]) || 1;
+      const price = Number(cue?.price) || 0;
+      const itemDiscount = printItemDiscounts[id] || 0;
+      return sum + price * (1 - (printDiscountRate + itemDiscount) / 100) * qty;
+    }, 0) * (1 - printTotalDiscount / 100);
+  }, [printCueIds, orderItems, cues, printDiscountRate, printItemDiscounts, printTotalDiscount]);
+
+  const totalQuantity = useMemo(() => {
+    return Object.values(orderItems).reduce((sum: number, qty: number) => sum + (Number(qty) || 0), 0);
+  }, [orderItems]);
+
+  const printPreviewItems = useMemo<PrintPreviewItem[]>(() => {
+    if (printPreviewOrder) {
+      return printPreviewOrder.items.map((item, index) => ({
+        id: `${item.cueId || 'order-item'}-${index}`,
+        name: item.name || '未命名',
+        model: item.model || '',
+        brand: item.brandName || '未分类',
+        quantity: Number(item.quantity) || 0,
+        price: Number(item.price) || 0,
+        discount: Math.max(0, Math.min(Number(item.discount) || 0, 100)),
+        note: item.note || '',
+        imageUrl: item.imageUrl || '',
+      }));
+    }
+
+    return Array.from(printCueIds).map((id) => {
+      const cue = cues.find((item) => item.id === id);
+      if (!cue) return null;
+      const itemDiscount = printItemDiscounts[id] || 0;
+      return {
+        id,
+        name: cue.name || cue.model || '未命名',
+        model: cue.model || '',
+        brand: cue.brandId ? brands.find((brand) => brand.id === cue.brandId)?.name || '未分类' : '未分类',
+        quantity: Number(orderItems[id]) || 1,
+        price: Number(cue.price) || 0,
+        discount: Math.max(0, Math.min(printDiscountRate + itemDiscount, 100)),
+        note: orderNotes[id] || '',
+        imageUrl: cue.imageUrl || '',
+      } satisfies PrintPreviewItem;
+    }).filter(Boolean) as PrintPreviewItem[];
+  }, [brands, cues, orderItems, orderNotes, printCueIds, printDiscountRate, printItemDiscounts, printPreviewOrder]);
+
+  const printPreviewTitle = `${printBuyerName || '客户'}${printPreviewVariant === 'outbound' ? '出库单' : '订货单'}`;
+  const printPreviewDate = printPreviewOrder ? printPreviewOrder.createdAt : new Date().toISOString();
+  const printPreviewTotalDiscount = printPreviewOrder ? Math.max(0, Math.min(Number(printPreviewOrder.totalDiscount) || 0, 100)) : printTotalDiscount;
+  const printPreviewTotalQuantity = printPreviewOrder
+    ? (Number(printPreviewOrder.totalQuantity) || printPreviewItems.reduce((sum, item) => sum + item.quantity, 0))
+    : totalQuantity;
+  const printPreviewFinalTotal = printPreviewOrder ? calculateOrderFinalTotal(printPreviewOrder) : printTotalAmount;
 
   const handlePrintSelected = () => {
     if (printCueIds.size === 0) {
       alert('请先勾选要打印的货品');
       return;
     }
+    setPrintPreviewOrder(null);
+    setPrintPreviewVariant('sale');
+    setPrintCurrentPage(1);
+    setPrintSelectedItemId(null);
     setIsPrintPreview(true);
   };
 
@@ -1949,7 +2171,7 @@ export default function App() {
             note: orderNotes[id] || undefined,
           };
         }),
-        totalAmount,
+        totalAmount: printTotalAmount,
         totalQuantity,
         totalDiscount: printTotalDiscount,
         createdAt: new Date().toISOString(),
@@ -2016,88 +2238,36 @@ export default function App() {
     }
   };
 
-  const handlePrintSaleOrder = (order: Order) => {
-    const printWindow = window.open('', '_blank');
-    if (!printWindow) {
-      alert('无法打开打印窗口');
-      return;
-    }
+  const handlePrintSaleOrder = (order: Order, mode: OrderPrintMode) => {
+    setPrintPreviewOrder(order);
+    setPrintPreviewVariant(mode);
+    setPrintBuyerName(order.buyer || '');
+    setPrintCurrentPage(1);
+    setPrintSelectedItemId(null);
+    setIsPrintPreview(true);
+  };
 
-    const rowsHtml = order.items.map((item) => `
-      <tr>
-        <td>${item.name || ''}</td>
-        <td>${item.model || ''}</td>
-        <td>${item.quantity || 0}</td>
-        <td>￥${Number(item.price || 0).toFixed(2)}</td>
-        <td>${item.note || ''}</td>
-      </tr>
-    `).join('');
+  const handleOpenOrderPrintChooser = (order: Order) => {
+    setPendingPrintOrder(order);
+  };
 
-    printWindow.document.write(`
-      <!DOCTYPE html>
-      <html>
-        <head>
-          <meta charset="utf-8" />
-          <title>售卖单</title>
-          <style>
-            body { font-family: "Microsoft YaHei", sans-serif; padding: 32px; color: #222; }
-            h1 { margin: 0 0 12px; font-size: 24px; }
-            .meta { margin-bottom: 20px; color: #666; font-size: 14px; }
-            table { width: 100%; border-collapse: collapse; }
-            th, td { border: 1px solid #d4d4d4; padding: 10px; text-align: left; font-size: 13px; }
-            th { background: #f5f5f5; }
-          </style>
-        </head>
-        <body>
-          <h1>售卖单</h1>
-          <div class="meta">购买方：${order.buyer || '未填写'} ｜ 时间：${new Date(order.createdAt).toLocaleString('zh-CN')}</div>
-          <table>
-            <thead>
-              <tr>
-                <th>货品名称</th>
-                <th>型号/款式</th>
-                <th>数量</th>
-                <th>单价</th>
-                <th>备注</th>
-              </tr>
-            </thead>
-            <tbody>${rowsHtml}</tbody>
-          </table>
-          <div class="meta" style="margin-top: 20px;">总数量：${order.totalQuantity} ｜ 总金额：￥${Number(order.totalAmount || 0).toFixed(2)}</div>
-        </body>
-      </html>
-    `);
+  const handleConfirmOrderPrint = (mode: OrderPrintMode) => {
+    if (!pendingPrintOrder) return;
+    handlePrintSaleOrder(pendingPrintOrder, mode);
+    setPendingPrintOrder(null);
+  };
 
-    printWindow.document.close();
-    printWindow.focus();
-    printWindow.print();
+  const handleClosePrintPreview = () => {
+    setIsPrintPreview(false);
+    setPrintPreviewOrder(null);
+    setPrintPreviewVariant('sale');
+    setPrintSelectedItemId(null);
   };
 
   const handleUpdateQuantity = (id: string, qty: number) => {
     if (qty < 1) return;
     setOrderItems(prev => ({ ...prev, [id]: qty }));
   };
-
-  const totalAmount = useMemo(() => {
-    return Object.entries(orderItems).reduce<number>((sum, [id, qty]) => {
-      const cue = cues.find(c => c.id === id);
-      return sum + (Number(cue?.price) || 0) * (Number(qty) || 0);
-    }, 0);
-  }, [orderItems, cues]);
-
-  const printTotalAmount = useMemo(() => {
-    return Array.from(printCueIds).reduce<number>((sum, id) => {
-      const cue = cues.find(c => c.id === id);
-      const qty = Number(orderItems[id]) || 1;
-      const price = Number(cue?.price) || 0;
-      const itemDiscount = printItemDiscounts[id] || 0;
-      return sum + price * (1 - (printDiscountRate + itemDiscount) / 100) * qty;
-    }, 0) * (1 - printTotalDiscount / 100);
-  }, [printCueIds, orderItems, cues, printDiscountRate, printItemDiscounts, printTotalDiscount]);
-
-  const totalQuantity = useMemo(() => {
-    return Object.values(orderItems).reduce((sum: number, qty: number) => sum + (Number(qty) || 0), 0);
-  }, [orderItems]);
 
 
   if (loading) {
@@ -2343,7 +2513,7 @@ export default function App() {
                           <span className="text-[12px] text-text-muted">￥{order.totalAmount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
                         </div>
                         <div className="flex items-center gap-2" onClick={(e) => e.stopPropagation()}>
-                          <Button variant="secondary" className="text-[12px] px-3 py-1" onClick={() => handlePrintSaleOrder(order)}>
+                          <Button variant="secondary" className="text-[12px] px-3 py-1" onClick={() => handleOpenOrderPrintChooser(order)}>
                             <Printer className="w-3.5 h-3.5" /> 打印
                           </Button>
                           <Button variant="secondary" className="text-[12px] px-3 py-1 text-orange-600 border-orange-300 hover:bg-orange-50" onClick={() => handleReverseSaleOrder(order)}>
@@ -2431,7 +2601,16 @@ export default function App() {
                     {isImporting ? <Loader2 className="w-4 h-4 text-primary animate-spin" /> : <Upload className="w-4 h-4 text-primary" />} 填入所有货品
                   </Button>
                   <label className="shrink-0">
-                    <input type="file" className="hidden" accept=".xlsx, .xls" onChange={handleExcelUpload} />
+                    <input
+                      ref={excelImportInputRef}
+                      type="file"
+                      className="hidden"
+                      accept=".xlsx, .xls"
+                      onClick={(event) => {
+                        event.currentTarget.value = '';
+                      }}
+                      onChange={handleExcelUpload}
+                    />
                     <div className="btn-theme bg-white border border-border-main hover:bg-gray-50 flex items-center gap-2 px-3 py-2 rounded-lg text-[13px]">
                       <FileText className="w-4 h-4 text-primary" /> 导入表格
                     </div>
@@ -3248,13 +3427,14 @@ export default function App() {
                     {targetFields.map(field => {
                       const mappedColIdx = currentMapping[field.key];
                       const isMapped = mappedColIdx !== null && mappedColIdx !== undefined;
+                      const mappedHeader = currentHeaders.find(header => header.index === mappedColIdx);
                       return (
                         <div key={field.key} className="flex items-center justify-between gap-4">
                           <label className="text-[12px] font-semibold text-text-muted w-1/3 shrink-0">{field.label}</label>
                           <div className="flex-1">
                             {isMapped ? (
                               <div className="px-3 py-1.5 bg-green-50 border border-green-200 rounded-lg text-[13px] text-green-700 flex items-center justify-between">
-                                <span>✓ {currentHeaders[mappedColIdx] || `第${(mappedColIdx as number) + 1}列`}</span>
+                                <span>✓ {mappedHeader?.label || `第${(mappedColIdx as number) + 1}列`}</span>
                                 <button 
                                   className="text-[11px] text-green-600 underline"
                                   onClick={() => {
@@ -3280,8 +3460,8 @@ export default function App() {
                                 }}
                               >
                                 <option value="">-- 选择列 --</option>
-                                {currentHeaders.map((h, idx) => (
-                                  <option key={idx} value={idx}>{h}</option>
+                                {currentHeaders.map(header => (
+                                  <option key={header.index} value={header.index}>{header.label}</option>
                                 ))}
                               </select>
                             )}
@@ -3366,7 +3546,7 @@ export default function App() {
           <div className="w-80 shrink-0 bg-white border-r border-border-main flex flex-col h-full overflow-hidden">
             <div className="p-4 border-b border-border-main">
               <h2 className="text-base font-bold text-text-main">打印预览</h2>
-              <p className="text-[12px] text-text-muted mt-1">{printBuyerName || '未指定'}订货单</p>
+              <p className="text-[12px] text-text-muted mt-1">{printPreviewTitle}</p>
             </div>
             <div className="flex-1 overflow-y-auto p-4 space-y-4">
               {/* 纸张大小 */}
@@ -3426,27 +3606,22 @@ export default function App() {
               </div>
               {/* 货品列表（只读） */}
               <div>
-                <label className="text-[12px] font-medium text-text-muted">货品清单 ({printCueIds.size} 件)</label>
+                <label className="text-[12px] font-medium text-text-muted">货品清单 ({printPreviewItems.length} 件)</label>
                 <div className="mt-1 space-y-1 max-h-[35vh] overflow-y-auto">
-                  {Array.from(printCueIds).map(id => {
-                    const cue = cues.find(c => c.id === id);
-                    if (!cue) return null;
-                    const qty = Number(orderItems[id]) || 1;
-                    const itemDiscount = printItemDiscounts[id] || 0;
-                    const totalDiscount = printDiscountRate + itemDiscount;
-                    const subTotal = (Number(cue.price) || 0) * qty * (1 - totalDiscount / 100);
-                    const isSelected = printSelectedItemId === id;
+                  {printPreviewItems.map((item) => {
+                    const subTotal = item.price * item.quantity * (1 - item.discount / 100);
+                    const isSelected = printSelectedItemId === item.id;
                     return (
-                      <div key={id} className={`p-2 rounded-lg text-[12px] cursor-pointer transition-colors ${isSelected ? 'bg-blue-50 border border-primary/30' : 'bg-gray-50 hover:bg-gray-100'}`}
-                        onClick={() => setPrintSelectedItemId(isSelected ? null : id)}>
+                      <div key={item.id} className={`p-2 rounded-lg text-[12px] cursor-pointer transition-colors ${isSelected ? 'bg-blue-50 border border-primary/30' : 'bg-gray-50 hover:bg-gray-100'}`}
+                        onClick={() => setPrintSelectedItemId(isSelected ? null : item.id)}>
                         <div className="flex items-center gap-2">
-                          {cue.imageUrl && <img src={cue.imageUrl} className="w-6 h-6 object-contain rounded" />}
-                          <span className="font-medium text-text-main flex-1 truncate">{cue.name || cue.model}</span>
+                          {item.imageUrl && <img src={item.imageUrl} className="w-6 h-6 object-contain rounded" />}
+                          <span className="font-medium text-text-main flex-1 truncate">{item.name || item.model}</span>
                         </div>
-                        {orderNotes[id] && <div className="mt-1 break-words text-[11px] text-text-muted">备注：{orderNotes[id]}</div>}
+                        {item.note && <div className="mt-1 break-words text-[11px] text-text-muted">备注：{item.note}</div>}
                         <div className="flex justify-between mt-1 text-text-muted">
-                          <span>数量: {qty}</span>
-                          <span>折扣: {totalDiscount > 0 ? `${totalDiscount}%` : '-'}</span>
+                          <span>数量: {item.quantity}</span>
+                          <span>折扣: {item.discount > 0 ? `${item.discount}%` : '-'}</span>
                           <span>￥{subTotal.toFixed(2)}</span>
                         </div>
                       </div>
@@ -3458,16 +3633,11 @@ export default function App() {
               <div className="border-t border-border-main pt-3">
                 <div className="flex justify-between text-[13px]">
                   <span className="text-text-muted">总折扣</span>
-                  <span className="text-text-main">{printTotalDiscount > 0 ? `${printTotalDiscount}%` : '-'}</span>
+                  <span className="text-text-main">{printPreviewTotalDiscount > 0 ? `${printPreviewTotalDiscount}%` : '-'}</span>
                 </div>
                 <div className="flex justify-between text-base font-bold mt-1">
                   <span>应付金额</span>
-                  <span className="text-primary">￥{(Array.from(printCueIds).reduce((sum, id) => {
-                    const cue = cues.find(c => c.id === id);
-                    const qty = Number(orderItems[id]) || 1;
-                    const itemDiscount = printItemDiscounts[id] || 0;
-                    return sum + (Number(cue?.price) || 0) * qty * (1 - (printDiscountRate + itemDiscount) / 100);
-                  }, 0) * (1 - printTotalDiscount / 100)).toFixed(2)}</span>
+                  <span className="text-primary">￥{printPreviewFinalTotal.toFixed(2)}</span>
                 </div>
               </div>
             </div>
@@ -3476,7 +3646,7 @@ export default function App() {
               <button onClick={() => { setBuyerName(printBuyerName); window.print(); }} className="w-full px-4 py-2.5 bg-primary text-white rounded-lg hover:bg-blue-600 text-[13px] font-medium flex items-center justify-center gap-2 cursor-pointer">
                 <Printer className="w-4 h-4" /> 打印
               </button>
-              <button onClick={() => setIsPrintPreview(false)} className="w-full px-4 py-2.5 bg-gray-100 text-text-main rounded-lg hover:bg-gray-200 text-[13px] font-medium cursor-pointer">
+              <button onClick={handleClosePrintPreview} className="w-full px-4 py-2.5 bg-gray-100 text-text-main rounded-lg hover:bg-gray-200 text-[13px] font-medium cursor-pointer">
                 关闭
               </button>
             </div>
@@ -3492,15 +3662,15 @@ export default function App() {
               </button>
               <span className="text-[13px] text-text-main" id="print-page-info">
                 第 {printCurrentPage} 页 / 共 {(() => {
-                  const totalItems = printCueIds.size;
-                  const itemsPerPage = printPageSize === 'A3' ? 24 : printPageSize === 'Letter' ? 16 : 14;
+                  const totalItems = printPreviewItems.length;
+                  const itemsPerPage = getPrintItemsPerPage(printPageSize, printShowImages);
                   return Math.max(1, Math.ceil(totalItems / itemsPerPage));
                 })()} 页
               </span>
               <button onClick={() => setPrintCurrentPage(printCurrentPage + 1)} 
                 disabled={printCurrentPage >= (() => {
-                  const totalItems = printCueIds.size;
-                  const itemsPerPage = printPageSize === 'A3' ? 24 : printPageSize === 'Letter' ? 16 : 14;
+                  const totalItems = printPreviewItems.length;
+                  const itemsPerPage = getPrintItemsPerPage(printPageSize, printShowImages);
                   return Math.max(1, Math.ceil(totalItems / itemsPerPage));
                 })()}
                 className="px-3 py-1.5 bg-white border border-border-main rounded-lg text-[12px] hover:bg-gray-50 disabled:opacity-30 cursor-pointer">
@@ -3515,30 +3685,21 @@ export default function App() {
               const scale = 0.75;
               const displayW = ps.w * scale;
               const displayH = ps.h * scale;
-              const showDiscountColumn = printTotalDiscount > 0 || Array.from(printCueIds).some((id) => (printDiscountRate + (printItemDiscounts[id] || 0)) > 0);
+              const showDiscountColumn = printPreviewTotalDiscount > 0 || printPreviewItems.some((item) => item.discount > 0);
               
-              const itemsPerPage = printPageSize === 'A3' ? 24 : printPageSize === 'Letter' ? 16 : 14;
-              const allItems = Array.from(printCueIds).map(id => {
-                const cue = cues.find(c => c.id === id);
-                return cue ? {
-                  id,
-                  cue,
-                  qty: Number(orderItems[id]) || 1,
-                  itemDiscount: printItemDiscounts[id] || 0,
-                  note: orderNotes[id] || '',
-                } : null;
-              }).filter(Boolean) as Array<{id: string; cue: Cue; qty: number; itemDiscount: number; note: string}>;
+              const itemsPerPage = getPrintItemsPerPage(printPageSize, printShowImages);
+              const bottomTolerance = getPrintBottomTolerance(printShowImages);
+              const allItems = printPreviewItems;
               
-              const flatItems: Array<{id: string; cue: Cue; qty: number; itemDiscount: number; brand: string; note: string}> = [];
-              const itemsByBrand = new Map<string, Array<{id: string; cue: Cue; qty: number; itemDiscount: number; note: string}>>();
-              allItems.forEach(item => {
-                const brand = item.cue.brandId ? brands.find(b => b.id === item.cue.brandId)?.name || '未分类' : '未分类';
-                const existing = itemsByBrand.get(brand) || [];
+              const flatItems: Array<PrintPreviewItem> = [];
+              const itemsByBrand = new Map<string, PrintPreviewItem[]>();
+              allItems.forEach((item) => {
+                const existing = itemsByBrand.get(item.brand) || [];
                 existing.push(item);
-                itemsByBrand.set(brand, existing);
+                itemsByBrand.set(item.brand, existing);
               });
               itemsByBrand.forEach((items, brand) => {
-                items.forEach(item => flatItems.push({ ...item, brand }));
+                items.forEach((item) => flatItems.push({ ...item, brand }));
               });
               
               const pages: Array<{ items: typeof flatItems, isLast: boolean }> = [];
@@ -3551,28 +3712,25 @@ export default function App() {
               const totalPages = pages.length;
               const currentPage = Math.min(printCurrentPage, totalPages);
               const pageData = pages[currentPage - 1];
-              
-              const grandTotal = allItems.reduce((sum, { cue, qty, itemDiscount }) => {
-                return sum + (Number(cue.price) || 0) * qty * (1 - (printDiscountRate + itemDiscount) / 100);
-              }, 0);
-              const finalTotal = grandTotal * (1 - printTotalDiscount / 100);
+              const finalTotal = printPreviewFinalTotal;
+              const printableImageWidth = Math.min(printImageWidth * 2, 168);
               const gridTemplateColumns = printShowImages
-                ? `${printImageWidth * 2}px 92px 58px 68px ${showDiscountColumn ? '52px ' : ''}82px`
-                : `92px 58px 68px ${showDiscountColumn ? '52px ' : ''}82px`;
+                ? `${printableImageWidth}px minmax(0, 1fr) 58px 68px ${showDiscountColumn ? '52px ' : ''}82px`
+                : `minmax(0, 1fr) 58px 68px ${showDiscountColumn ? '52px ' : ''}82px`;
               
               return (
-                <div className="bg-white shadow-2xl relative" style={{ width: displayW, minHeight: displayH, padding: '30px', fontSize: '10px', fontFamily: 'SimSun, serif' }}>
+                <div className="bg-white shadow-2xl relative" style={{ width: displayW, minHeight: displayH, padding: '22px 24px 24px', paddingBottom: `${bottomTolerance}px`, fontSize: '10px', fontFamily: 'SimSun, serif' }}>
                   {/* 页面标题 */}
-                  <div className="text-center" style={{ marginBottom: '12px', borderBottom: '1px solid #bbb', paddingBottom: '8px' }}>
-                    <div style={{ fontSize: '16px', fontWeight: 'bold' }}>{printBuyerName || '客户'}订货单</div>
+                  <div className="text-center" style={{ marginBottom: '8px', borderBottom: '1px solid #bbb', paddingBottom: '6px' }}>
+                    <div style={{ fontSize: '16px', fontWeight: 'bold' }}>{printPreviewTitle}</div>
                     <div style={{ fontSize: '9px', color: '#888', marginTop: '3px' }}>
-                      日期：{new Date().toLocaleDateString('zh-CN')}
+                      日期：{new Date(printPreviewDate).toLocaleDateString('zh-CN')}
                     </div>
                   </div>
                   {/* 表格 - 卡片式布局 */}
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
+                  <div style={{ display: 'flex', width: '100%', flexDirection: 'column', gap: '2px' }}>
                     {/* 表头 */}
-                    <div style={{ display: 'grid', gridTemplateColumns, borderBottom: '1px solid #999', paddingBottom: '4px', fontWeight: 'bold', fontSize: '9px', color: '#333', alignItems: 'end' }}>
+                    <div style={{ display: 'grid', gridTemplateColumns, borderBottom: '1px solid #999', paddingBottom: '3px', fontWeight: 'bold', fontSize: '9px', color: '#333', alignItems: 'end' }}>
                       {printShowImages && <div style={{ textAlign: 'center' }}>图片</div>}
                       <div style={{ textAlign: 'center' }}>型号</div>
                       <div style={{ textAlign: 'center' }}>数量</div>
@@ -3581,57 +3739,56 @@ export default function App() {
                       <div style={{ textAlign: 'right' }}>小计</div>
                     </div>
                     {/* 数据行 */}
-                    {pageData?.items.map(({ id, cue, qty, itemDiscount, brand, note }) => {
-                      const totalDiscount = printDiscountRate + itemDiscount;
-                      const subTotal = (Number(cue.price) || 0) * qty * (1 - totalDiscount / 100);
-                      const isSelected = printSelectedItemId === id;
-                      const imgW = printImageWidth * 2;
+                    {pageData?.items.map((item) => {
+                      const subTotal = item.price * item.quantity * (1 - item.discount / 100);
+                      const isSelected = printSelectedItemId === item.id;
+                      const imgW = printableImageWidth;
                       return (
-                        <div key={id} style={{ 
+                        <div key={item.id} style={{ 
                           display: 'grid', 
                           gridTemplateColumns,
                           borderBottom: '1px solid #eee', 
-                          padding: '6px 0',
+                          padding: '4px 0',
                           alignItems: 'start',
                           background: isSelected ? '#f0f7ff' : 'transparent'
                         }}>
                           {printShowImages && (
-                            <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '4px' }}>
-                              {cue.imageUrl ? (
-                                <img src={cue.imageUrl} style={{ width: imgW, maxHeight: imgW * 0.68, objectFit: 'contain' }} />
+                            <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '2px' }}>
+                              {item.imageUrl ? (
+                                <img src={item.imageUrl} style={{ width: imgW, maxHeight: imgW * 0.68, objectFit: 'contain' }} />
                               ) : (
                                 <div style={{ width: imgW, height: imgW * 0.48, background: '#f5f5f5', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#ccc', fontSize: '8px' }}>无图</div>
                               )}
                               <div style={{ width: '100%', textAlign: 'left' }}>
-                                <div style={{ fontSize: '8px', color: '#888' }}>{brand}</div>
-                                <div style={{ fontWeight: 500 }}>{cue.name || cue.model}</div>
-                                {note && <div style={{ fontSize: '8px', color: '#666', marginTop: '2px' }}>备注：{note}</div>}
+                                <div style={{ fontSize: '8px', color: '#888' }}>{item.brand}</div>
+                                <div style={{ fontWeight: 500 }}>{item.name || item.model}</div>
+                                {item.note && <div style={{ fontSize: '8px', color: '#666', marginTop: '1px' }}>备注：{item.note}</div>}
                               </div>
                             </div>
                           )}
-                          <div style={{ textAlign: 'center', color: '#555' }}>{cue.model}</div>
-                          <div style={{ textAlign: 'center' }}>{qty}</div>
-                          <div style={{ textAlign: 'right' }}>￥{(Number(cue.price) || 0).toFixed(2)}</div>
-                          {showDiscountColumn && <div style={{ textAlign: 'center' }}>{totalDiscount > 0 ? `${totalDiscount}%` : '-'}</div>}
+                          <div style={{ textAlign: 'center', color: '#555' }}>{item.model}</div>
+                          <div style={{ textAlign: 'center' }}>{item.quantity}</div>
+                          <div style={{ textAlign: 'right' }}>￥{item.price.toFixed(2)}</div>
+                          {showDiscountColumn && <div style={{ textAlign: 'center' }}>{item.discount > 0 ? `${item.discount}%` : '-'}</div>}
                           <div style={{ textAlign: 'right', fontWeight: 500 }}>￥{subTotal.toFixed(2)}</div>
                         </div>
                       );
                     })}
                     {/* 合计行 */}
                     {pageData?.isLast && (
-                      <div style={{ display: 'grid', gridTemplateColumns, borderTop: '1px solid #999', paddingTop: '6px', fontWeight: 'bold', fontSize: '11px' }}>
+                      <div style={{ display: 'grid', gridTemplateColumns, borderTop: '1px solid #999', paddingTop: '4px', fontWeight: 'bold', fontSize: '11px' }}>
                         {printShowImages && <div></div>}
                         <div style={{ textAlign: 'right' }}>合计</div>
-                        <div style={{ textAlign: 'center' }}>{totalQuantity}</div>
+                        <div style={{ textAlign: 'center' }}>{printPreviewTotalQuantity}</div>
                         <div></div>
-                        {showDiscountColumn && <div style={{ textAlign: 'center' }}>{printTotalDiscount > 0 ? `${printTotalDiscount}%` : ''}</div>}
+                        {showDiscountColumn && <div style={{ textAlign: 'center' }}>{printPreviewTotalDiscount > 0 ? `${printPreviewTotalDiscount}%` : ''}</div>}
                         <div style={{ textAlign: 'right', color: '#2563eb' }}>￥{finalTotal.toFixed(2)}</div>
                       </div>
                     )}
                   </div>
                   {/* 应付金额 */}
                   {pageData?.isLast && (
-                    <div style={{ marginTop: '10px', paddingTop: '6px', borderTop: '1px solid #ccc', display: 'flex', justifyContent: 'flex-end', alignItems: 'center', gap: '14px', fontSize: '12px', fontWeight: 'bold' }}>
+                    <div style={{ marginTop: '8px', paddingTop: '4px', borderTop: '1px solid #ccc', display: 'flex', justifyContent: 'flex-end', alignItems: 'center', gap: '12px', fontSize: '12px', fontWeight: 'bold' }}>
                       {printShowStamp && printStampImage && (
                         <img src={printStampImage} style={{ width: 78, height: 78, objectFit: 'contain', opacity: 0.82 }} />
                       )}
@@ -3641,7 +3798,7 @@ export default function App() {
                     </div>
                   )}
                   {/* 页脚 */}
-                  <div style={{ position: 'absolute', bottom: '12px', left: '30px', right: '30px', textAlign: 'center', fontSize: '8px', color: '#bbb' }}>
+                  <div style={{ position: 'absolute', bottom: '10px', left: '24px', right: '24px', textAlign: 'center', fontSize: '8px', color: '#bbb' }}>
                     第 {currentPage} 页 / 共 {totalPages} 页 | TIAN MST
                   </div>
                 </div>
@@ -3650,6 +3807,43 @@ export default function App() {
           </div>
         </div>
       )}
+      <AnimatePresence>
+        {pendingPrintOrder && (
+          <div className="fixed inset-0 z-[110] flex items-center justify-center p-4">
+            <motion.div
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              className="absolute inset-0 bg-slate-900/40 backdrop-blur-sm"
+              onClick={() => setPendingPrintOrder(null)}
+            />
+            <motion.div
+              initial={{ scale: 0.96, opacity: 0, y: 12 }}
+              animate={{ scale: 1, opacity: 1, y: 0 }}
+              exit={{ scale: 0.96, opacity: 0, y: 12 }}
+              className="relative w-full max-w-md rounded-2xl border border-border-main bg-white p-6 shadow-2xl"
+            >
+              <div className="flex items-center justify-between">
+                <h3 className="text-lg font-bold text-text-main">选择打印单据</h3>
+                <button onClick={() => setPendingPrintOrder(null)} className="rounded-full p-2 hover:bg-gray-100">
+                  <X className="w-4 h-4 text-text-muted" />
+                </button>
+              </div>
+              <p className="mt-3 text-[13px] text-text-muted">
+                将沿用首次建单时间：{new Date(pendingPrintOrder.createdAt).toLocaleString('zh-CN')}
+              </p>
+              <div className="mt-5 grid grid-cols-2 gap-3">
+                <Button variant="secondary" className="justify-center py-3 text-[13px]" onClick={() => handleConfirmOrderPrint('sale')}>
+                  <Printer className="w-4 h-4" /> 售卖单
+                </Button>
+                <Button className="justify-center py-3 text-[13px]" onClick={() => handleConfirmOrderPrint('outbound')}>
+                  <Printer className="w-4 h-4" /> 出库单
+                </Button>
+              </div>
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
       <ImageEditorModal
         open={!!editingImageCue}
         imageUrl={editingImageCue?.imageUrl || ''}
