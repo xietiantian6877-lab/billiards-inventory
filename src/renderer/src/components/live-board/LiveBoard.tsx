@@ -6,10 +6,11 @@ import { cn } from '../../lib/cn';
 import { Button } from '../ui/Button';
 import { Input } from '../ui/Input';
 
-const BASE_ROW_HEIGHT = 76;
+const BASE_ROW_HEIGHT = 72;
 const OVERSCAN = 8;
-const ROW_VERTICAL_CHROME = 18;
-const MAX_ROW_IMAGE_WIDTH = 280;
+const ROW_VERTICAL_CHROME = 14;
+const MAX_ROW_IMAGE_WIDTH = 240;
+const BOARD_HORIZONTAL_PADDING = 24;
 
 type ColumnKey = 'image' | 'name' | 'model' | 'tipDiameter' | 'stock' | 'alert' | 'price' | 'actions';
 
@@ -91,7 +92,7 @@ function formatPrice(price: number | undefined) {
 
 function fitColumnsToViewport(widths: number[], availableWidth: number, minWidths: number[]) {
   const safeWidths = widths.map((width, index) => Math.max(minWidths[index] ?? 80, width));
-  if (availableWidth <= 0) return safeWidths;
+  if (!Number.isFinite(availableWidth) || availableWidth <= 0) return safeWidths;
 
   const totalWidth = safeWidths.reduce((sum, width) => sum + width, 0);
   if (Math.abs(totalWidth - availableWidth) <= 1) return safeWidths;
@@ -193,7 +194,7 @@ const LiveBoardRow = memo(function LiveBoardRow({
   return (
     <div
       data-live-board-row-index={cueIndex}
-      className="box-border select-none px-2 py-1.5"
+      className="box-border select-none px-0 py-1.5"
       style={!isEditingThisRow ? { height: rowHeight } : undefined}
       onMouseDown={(e) => onRowMouseDown(cue, cueIndex, e)}
     >
@@ -288,8 +289,8 @@ const LiveBoardRow = memo(function LiveBoardRow({
               data-no-row-select="true"
             />
           ) : (
-            <div className="flex min-w-0 select-none items-center gap-2">
-              <div className="h-2 min-w-0 flex-1 overflow-hidden bg-[#e2e8f0]">
+            <div className="flex min-w-0 select-none items-center justify-center gap-2">
+              <div className="h-2 w-14 overflow-hidden bg-[#e2e8f0]">
                 <div
                   className="h-full"
                   style={{
@@ -303,13 +304,13 @@ const LiveBoardRow = memo(function LiveBoardRow({
           )}
         </div>
 
-        <div className="min-w-0 overflow-hidden border-r border-slate-200 px-3 py-2.5">
+        <div className="flex min-w-0 items-center justify-center overflow-hidden border-r border-slate-200 px-3 py-2.5">
           <span className={cn('inline-flex select-none rounded-md border px-2 py-0.5 text-[11px]', alertMeta.className)}>
             {alertMeta.label}
           </span>
         </div>
 
-        <div className="min-w-0 overflow-hidden border-r border-slate-200 px-3 py-2.5 font-mono">
+        <div className="min-w-0 overflow-hidden border-r border-slate-200 px-3 py-2.5 font-mono text-center">
           {isEditingThisRow ? (
             <Input
               type="number"
@@ -324,18 +325,21 @@ const LiveBoardRow = memo(function LiveBoardRow({
         </div>
 
         {showActionColumn && (
-          <div className="min-w-0 overflow-hidden px-3 py-2.5" data-no-row-select="true">
+          <div className="flex min-w-0 items-center justify-center overflow-hidden px-2 py-2.5" data-no-row-select="true">
             {editingRowId === cue.id ? (
-              <div className="flex flex-col gap-2">
-                <Button type="button" variant="primary" className="px-3 py-1 text-[12px]" onClick={() => onSaveRowEdits(cue.id)}>
+              <div className="flex w-full max-w-[76px] flex-col gap-2">
+                <Button type="button" variant="primary" className="w-full justify-center px-2 py-1 text-[12px]" onClick={() => onSaveRowEdits(cue.id)}>
                   保存
                 </Button>
-                <Button type="button" variant="ghost" className="px-3 py-1 text-[12px]" onClick={onCancelRowEdit}>
+                <Button type="button" variant="ghost" className="w-full justify-center px-2 py-1 text-[12px]" onClick={onCancelRowEdit}>
                   取消
                 </Button>
               </div>
             ) : (
-              <button className="font-medium text-primary hover:underline" onClick={() => onEditRow(cue)}>
+              <button
+                className="inline-flex w-full max-w-[76px] items-center justify-center rounded-md border border-blue-200 bg-blue-50 px-1 py-0.5 text-[10px] font-medium text-primary transition hover:bg-blue-100"
+                onClick={() => onEditRow(cue)}
+              >
                 编辑
               </button>
             )}
@@ -446,17 +450,18 @@ function SelectedCueCard({
               </button>
             </div>
 
-            <div className="mt-2 min-h-[32px] text-[11px] leading-4 text-text-muted">
-              <div>{cue.model || '-'}</div>
-              <div>{cue.style || '-'}</div>
+            <div className="mt-1 min-h-[48px] space-y-1 text-[11px] leading-4 text-text-muted">
+              <div className="min-h-[16px]">型号：{cue.model || '-'}</div>
+              <div className="min-h-[16px]">款式：{cue.style || '-'}</div>
+              <div className="min-h-[16px]">杆头直径：{cue.tipDiameter || '-'}</div>
             </div>
 
-            <div className="mt-2 text-[13px] font-medium leading-5 text-text-main">
+            <div className="mt-1 text-[13px] font-medium leading-5 text-text-main">
               {formatPrice(cue.price)}
             </div>
 
             {!isNoteEditing && noteValue && (
-              <div className="mt-1 break-words text-[12px] leading-5 text-text-muted">
+              <div className="mt-0.5 break-words text-[12px] leading-5 text-text-muted">
                 备注：{noteValue}
               </div>
             )}
@@ -539,6 +544,7 @@ export function LiveBoard({
   onConfirmNote,
 }: LiveBoardProps) {
   const outerRef = useRef<HTMLDivElement | null>(null);
+  const selectionSidebarRef = useRef<HTMLElement | null>(null);
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const dragSelectionRef = useRef<DragSelectionState | null>(null);
   const pendingSelectionRef = useRef<Set<string> | null>(null);
@@ -563,35 +569,62 @@ export function LiveBoard({
     actions: getColumnWidth('actions'),
   };
 
-  const rowImageWidth = Math.min(MAX_ROW_IMAGE_WIDTH, Math.max(72, Math.round((columnWidths.image - 18) * rowScale)));
-  const rowImageHeight = Math.max(42, Math.round(44 * rowScale));
-  const rowHeight = Math.max(
-    Math.round(BASE_ROW_HEIGHT * rowScale),
-    rowImageHeight + ROW_VERTICAL_CHROME,
-  );
+  const responsiveColumnWidths = {
+    image: showSelectionSidebar ? Math.max(columnWidths.image, 176) : columnWidths.image,
+    name: showSelectionSidebar ? Math.min(Math.max(columnWidths.name, 154), 170) : columnWidths.name,
+    model: showSelectionSidebar ? Math.min(Math.max(columnWidths.model, 162), 176) : columnWidths.model,
+    tipDiameter: showSelectionSidebar ? Math.min(Math.max(columnWidths.tipDiameter, 90), 100) : columnWidths.tipDiameter,
+    stock: showSelectionSidebar ? Math.min(Math.max(columnWidths.stock, 114), 126) : columnWidths.stock,
+    alert: showSelectionSidebar ? Math.min(Math.max(columnWidths.alert, 84), 94) : columnWidths.alert,
+    price: showSelectionSidebar ? Math.min(Math.max(columnWidths.price, 98), 112) : columnWidths.price,
+    actions: columnWidths.actions,
+  };
 
   const fittedColumnWidths = fitColumnsToViewport(
     [
-      columnWidths.image,
-      columnWidths.name,
-      columnWidths.model,
-      columnWidths.tipDiameter,
-      columnWidths.stock,
-      columnWidths.alert,
-      columnWidths.price,
-      ...(showActionColumn ? [columnWidths.actions] : []),
+      responsiveColumnWidths.image,
+      responsiveColumnWidths.name,
+      responsiveColumnWidths.model,
+      responsiveColumnWidths.tipDiameter,
+      responsiveColumnWidths.stock,
+      responsiveColumnWidths.alert,
+      responsiveColumnWidths.price,
+      ...(showActionColumn ? [responsiveColumnWidths.actions] : []),
     ],
     viewportWidth,
-    [
-      96,
-      160,
-      170,
-      110,
-      140,
-      110,
-      110,
-      ...(showActionColumn ? [96] : []),
-    ],
+    showSelectionSidebar
+      ? [
+          144,
+          100,
+          112,
+          70,
+          92,
+          68,
+          90,
+          ...(showActionColumn ? [92] : []),
+        ]
+      : [
+          96,
+          160,
+          170,
+          110,
+          140,
+          110,
+          110,
+          ...(showActionColumn ? [96] : []),
+        ],
+  );
+
+  const effectiveRowScale = isTableEditMode ? Math.min(rowScale, 0.88) : rowScale;
+  const resolvedImageColumnWidth = fittedColumnWidths[0] ?? responsiveColumnWidths.image;
+  const rowImageWidth = Math.min(
+    MAX_ROW_IMAGE_WIDTH,
+    Math.max(showSelectionSidebar ? 96 : 68, Math.round((resolvedImageColumnWidth - 28) * effectiveRowScale)),
+  );
+  const rowImageHeight = Math.max(showSelectionSidebar ? 44 : 40, Math.round((showSelectionSidebar ? 46 : 42) * effectiveRowScale));
+  const rowHeight = Math.max(
+    Math.round(BASE_ROW_HEIGHT * effectiveRowScale),
+    rowImageHeight + ROW_VERTICAL_CHROME,
   );
 
   const gridTemplateColumns = fittedColumnWidths.map((width) => `${width}px`).join(' ');
@@ -654,7 +687,7 @@ export function LiveBoard({
     if (!node) return;
 
     const updateWidth = () => {
-      const nextWidth = Math.max(0, node.clientWidth - (showSelectionSidebar ? 356 : 0));
+      const nextWidth = Math.max(0, node.clientWidth - BOARD_HORIZONTAL_PADDING * 2);
       setViewportWidth(nextWidth);
     };
 
@@ -773,7 +806,7 @@ export function LiveBoard({
   return (
     <div className="flex h-full min-h-0 gap-4">
       {showSelectionSidebar && selectedCueIds.size > 0 && (
-        <aside className="flex h-full min-h-0 w-[340px] shrink-0 flex-col border border-slate-200 bg-white">
+        <aside ref={selectionSidebarRef} className="flex h-full min-h-0 w-[340px] shrink-0 flex-col border border-slate-200 bg-white">
           <div className="flex items-center justify-between border-b border-slate-200 px-4 py-3">
             <div>
               <h3 className="text-base font-semibold text-text-main">已选货品</h3>
@@ -851,7 +884,7 @@ export function LiveBoard({
 
         <div className="min-h-0 min-w-0 flex-1 overflow-hidden">
           <div ref={scrollRef} className="scroll-thin h-full w-full overflow-y-auto overflow-x-hidden bg-[#f8fafc]">
-            <div className="min-h-full">
+            <div className="min-h-full px-6">
             <div className="sticky top-0 z-10 bg-[#f8fafc] pt-0">
               <div
                 className="grid bg-[#f4f6f8] text-[12px] font-semibold text-text-main"

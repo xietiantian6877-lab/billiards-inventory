@@ -66,6 +66,13 @@ interface PrintPreviewItem {
   imageUrl: string;
 }
 
+interface InventoryGroup {
+  key: string;
+  brandName: string;
+  displayName: string;
+  items: Cue[];
+}
+
 export default function App() {
   const [brands, setBrands] = useState<Brand[]>([]);
   const [cues, setCues] = useState<Cue[]>([]);
@@ -91,9 +98,9 @@ export default function App() {
 
   // --- 持久化列宽 ---
   const COLUMN_STORAGE_KEY = 'tableColumnWidths';
-  const COLUMN_MIN_WIDTHS: Record<string, number> = { image: 96, name: 160, model: 170, tipDiameter: 110, stock: 140, alert: 110, price: 110, actions: 96 };
-  const DETAIL_DEFAULT_WIDTHS: Record<string, number> = { image: 96, name: 180, model: 180, tipDiameter: 120, stock: 140, alert: 110, price: 120, actions: 100 };
-  const LIVE_BOARD_DEFAULT_WIDTHS: Record<string, number> = { select: 44, image: 110, name: 210, model: 210, tipDiameter: 130, stock: 170, alert: 120, price: 130, actions: 100 };
+  const COLUMN_MIN_WIDTHS: Record<string, number> = { image: 96, name: 160, model: 170, tipDiameter: 110, stock: 140, alert: 110, price: 110, actions: 122 };
+  const DETAIL_DEFAULT_WIDTHS: Record<string, number> = { image: 96, name: 180, model: 180, tipDiameter: 120, stock: 140, alert: 110, price: 120, actions: 128 };
+  const LIVE_BOARD_DEFAULT_WIDTHS: Record<string, number> = { select: 44, image: 110, name: 210, model: 210, tipDiameter: 130, stock: 170, alert: 120, price: 130, actions: 128 };
   const [columnWidths, setColumnWidths] = useState<Record<string, number>>(() => {
     try {
       const saved = localStorage.getItem(COLUMN_STORAGE_KEY);
@@ -128,22 +135,25 @@ export default function App() {
     e.preventDefault();
     const startX = e.clientX;
     const startWidth = startFromWidth ?? getDetailColumnWidth(colKey);
-    resizingRef.current = { colKey, startX, startWidth };
+    const resizeSession = { colKey, startX, startWidth };
+    resizingRef.current = resizeSession;
 
     const handleMove = (moveEvent: MouseEvent) => {
-      if (!resizingRef.current) return;
-      const diff = moveEvent.clientX - resizingRef.current.startX;
-      const minWidth = COLUMN_MIN_WIDTHS[resizingRef.current.colKey] ?? 50;
-      const newWidth = Math.max(minWidth, Math.round(resizingRef.current.startWidth + diff));
+      if (resizingRef.current !== resizeSession) return;
+      const diff = moveEvent.clientX - resizeSession.startX;
+      const minWidth = COLUMN_MIN_WIDTHS[resizeSession.colKey] ?? 50;
+      const newWidth = Math.max(minWidth, Math.round(resizeSession.startWidth + diff));
       setColumnWidths(prev => {
-        const updated = { ...prev, [resizingRef.current!.colKey]: newWidth };
+        const updated = { ...prev, [resizeSession.colKey]: newWidth };
         localStorage.setItem(COLUMN_STORAGE_KEY, JSON.stringify(updated));
         return updated;
       });
     };
 
     const handleUp = () => {
-      resizingRef.current = null;
+      if (resizingRef.current === resizeSession) {
+        resizingRef.current = null;
+      }
       document.removeEventListener('mousemove', handleMove);
       document.removeEventListener('mouseup', handleUp);
       document.body.style.cursor = '';
@@ -1692,25 +1702,34 @@ export default function App() {
     }
   }, [isTableEditMode, filteredCues]);
 
-  const inventoryGroups = useMemo(() => {
-    type Group = { key: string; model: string; style: string; items: Cue[] };
-    const groups = new Map<string, Group>();
-    cues.forEach(cue => {
-      const model = cue.model || '未设置型号';
-      const style = cue.style || '未设置款式';
-      const key = `${model}｜${style}`;
+  const inventoryGroups = useMemo<InventoryGroup[]>(() => {
+    const brandNameMap = new Map(brands.map((brand) => [brand.id, brand.name]));
+    const groups = new Map<string, InventoryGroup>();
+
+    cues.forEach((cue) => {
+      const brandName = brandNameMap.get(cue.brandId) || '未分类品类';
+      const modelOrStyle = cue.style?.trim() || cue.model?.trim() || '未设置款式/型号';
+      const displayName = `${cue.name || '未命名货品'}（${modelOrStyle}）`;
+      const key = `${brandName}::${displayName}`;
       const existing = groups.get(key);
+
       if (existing) {
         existing.items.push(cue);
       } else {
-        groups.set(key, { key, model, style, items: [cue] });
+        groups.set(key, {
+          key,
+          brandName,
+          displayName,
+          items: [cue],
+        });
       }
     });
+
     return Array.from(groups.values()).sort((a, b) => {
-      if (a.model !== b.model) return a.model.localeCompare(b.model, 'zh-CN');
-      return a.style.localeCompare(b.style, 'zh-CN');
+      if (a.brandName !== b.brandName) return a.brandName.localeCompare(b.brandName, 'zh-CN');
+      return a.displayName.localeCompare(b.displayName, 'zh-CN');
     });
-  }, [cues]);
+  }, [brands, cues]);
 
   const selectedInventoryGroup = useMemo(() => {
     return inventoryGroups.find(group => group.key === selectedInventoryGroupKey) || null;
@@ -2593,7 +2612,7 @@ export default function App() {
           <div className="title-area flex flex-col justify-center gap-0.5">
             <div className="flex items-center gap-3">
               <h2 className="text-lg font-bold text-text-main leading-tight">
-                {activeMainTab === 'orders' ? '售卖单' : (selectedInventoryGroupKey ? `${selectedInventoryGroup?.model || ''} / ${selectedInventoryGroup?.style || ''}` : (inventoryView ? '库存总览' : '商品实时看板'))}
+                {activeMainTab === 'orders' ? '售卖单' : (selectedInventoryGroupKey ? selectedInventoryGroup?.displayName || '' : (inventoryView ? '库存总览' : '商品实时看板'))}
               </h2>
               <div className="flex items-center border border-border-main rounded-lg overflow-hidden">
                 <button 
@@ -2606,10 +2625,10 @@ export default function App() {
                 >售卖单</button>
               </div>
             </div>
-            <p className="text-[11px] leading-none text-text-muted">
+            <p className="mt-2 text-[11px] leading-none text-text-muted">
               {activeMainTab === 'orders' 
                 ? `共 ${saleOrders.length} 张售卖单` 
-                : (inventoryView ? '按型号 / 款式分类，点击进入查看具体名称与库存，库存编辑会自动同步。' : `当前品类: ${selectedBrandId ? brands.find(b => b.id === selectedBrandId)?.name : '全部品类'} | 总计 ${filteredCues.length} 个货品`)}
+                : (inventoryView ? '按品类与货品名称（款式 / 型号）分类，点击进入查看对应货品与库存，库存编辑会自动同步。' : `当前品类: ${selectedBrandId ? brands.find(b => b.id === selectedBrandId)?.name : '全部品类'} | 总计 ${filteredCues.length} 个货品`)}
             </p>
           </div>
           <div className="flex items-center gap-3 justify-end min-w-0">
@@ -2788,8 +2807,8 @@ export default function App() {
               <div className="min-w-0 flex-1 text-[11px] text-text-muted">
                 {`\u5df2\u9009\u62e9 ${selectedCueIds.size} / ${filteredCues.length} \u9879`}
               </div>
-              <div className="ml-auto flex shrink-0 flex-wrap items-center justify-end gap-2">
-                <Button variant="secondary" onClick={handleUndoLastAddedCue} disabled={selectedCueIds.size === 0} className="text-[12px]">
+              <div className="ml-auto flex shrink-0 flex-wrap items-center justify-end gap-2 self-end">
+                <Button variant="secondary" onClick={handleUndoLastAddedCue} disabled={selectedCueIds.size === 0} className="text-[12px] px-3 py-1.5">
                   {'Ctrl+Z \u64a4\u9500\u6dfb\u52a0'}
                 </Button>
                 {isAdminMode && (
@@ -2800,25 +2819,25 @@ export default function App() {
                       setIsTableEditMode(true);
                     }}
                     disabled={isSavingAllEdits}
-                    className="text-[12px]"
+                    className="text-[12px] px-3 py-1.5"
                   >
                     {isSavingAllEdits ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Edit2 className="h-3.5 w-3.5" />}
                     {isTableEditMode ? '\u4fdd\u5b58\u5168\u90e8' : '\u7f16\u8f91'}
                   </Button>
                 )}
                 {isAdminMode && isTableEditMode && (
-                  <Button variant="ghost" onClick={handleCancelTableEdit} className="text-[12px]">
+                  <Button variant="ghost" onClick={handleCancelTableEdit} className="text-[12px] px-3 py-1.5">
                     {'\u53d6\u6d88\u7f16\u8f91'}
                   </Button>
                 )}
-                <Button variant="secondary" onClick={handleSelectAll} className="text-[12px]">
+                <Button variant="secondary" onClick={handleSelectAll} className="text-[12px] px-3 py-1.5">
                   {'\u5168\u9009'}
                 </Button>
-                <Button variant="secondary" onClick={handleInvertSelection} className="text-[12px]">
+                <Button variant="secondary" onClick={handleInvertSelection} className="text-[12px] px-3 py-1.5">
                   {'\u53cd\u9009'}
                 </Button>
                 {isAdminMode && (
-                  <Button variant="danger" onClick={handleBulkDelete} disabled={selectedCueIds.size === 0} className="text-[12px]">
+                  <Button variant="danger" onClick={handleBulkDelete} disabled={selectedCueIds.size === 0} className="text-[12px] px-3 py-1.5">
                     {'\u5220\u9664'}
                   </Button>
                 )}
@@ -2836,13 +2855,14 @@ export default function App() {
                   <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
                     <div>
                       <div className="text-sm text-text-muted">当前分组</div>
-                      <div className="mt-1 text-lg font-bold text-text-main">{selectedInventoryGroup.model} / {selectedInventoryGroup.style}</div>
+                      <div className="mt-1 text-[12px] text-text-muted">{selectedInventoryGroup.brandName}</div>
+                      <div className="mt-1 text-lg font-bold text-text-main">{selectedInventoryGroup.displayName}</div>
                     </div>
                     <div className="text-right text-sm text-text-muted">{selectedInventoryGroup.items.length} 个货品</div>
                   </div>
                 </div>
-                <div className="overflow-auto rounded-3xl border border-border-main bg-white shadow-sm">
-                  <table className="excel-grid min-w-full" style={{ tableLayout: 'fixed' }}>
+                <div className="overflow-hidden rounded-3xl border border-border-main bg-white shadow-sm">
+                  <table className="excel-grid w-full" style={{ tableLayout: 'fixed' }}>
                     <thead>
                       <tr>
                         <th style={{ width: getDetailColumnWidth('image'), minWidth: 50 }}>
@@ -2975,8 +2995,8 @@ export default function App() {
                     onClick={() => setSelectedInventoryGroupKey(group.key)}
                     className="text-left rounded-2xl border border-border-main bg-white p-4 shadow-sm transition hover:border-primary hover:shadow-md"
                   >
-                    <div className="text-sm text-text-muted">型号 / 款式</div>
-                    <div className="mt-2 text-lg font-semibold text-text-main">{group.model} / {group.style}</div>
+                    <div className="text-sm text-text-muted">{group.brandName}</div>
+                    <div className="mt-2 text-lg font-semibold text-text-main">{group.displayName}</div>
                     <div className="mt-3 text-[12px] text-text-muted">包含 {group.items.length} 件货品</div>
                   </button>
                 ))}
@@ -2984,7 +3004,7 @@ export default function App() {
             )}
           </section>
         ) : (
-                    <section className="flex-1 overflow-hidden px-6 pb-5 pt-0">
+                    <section className="flex-1 overflow-hidden px-0 pb-5 pt-0">
             <LiveBoard
               rows={liveBoardRows}
               visibleCount={filteredCues.length}
@@ -3358,9 +3378,9 @@ export default function App() {
       </AnimatePresence>
 
       {/* Import Loading Overlay */}
-      {isImportModalOpen && importProgress > 0 && importProgress < 100 && (
-        <div className="fixed inset-0 z-[60] flex items-center justify-center p-4">
-          <div className="absolute inset-0 bg-slate-900/40 backdrop-blur-sm" />
+      {importProgress > 0 && importProgress < 100 && (
+        <div className="fixed inset-0 z-[90] flex items-center justify-center p-4">
+          <div className="absolute inset-0 bg-slate-900/58 backdrop-blur-[1px]" />
           <div className="relative bg-white rounded-2xl shadow-xl w-full max-w-md p-8 flex flex-col items-center gap-4 border border-border-main">
             <Loader2 className="w-10 h-10 text-primary animate-spin" />
             <p className="text-text-main font-medium">{importProgressText || '加载中...'}</p>
@@ -3378,10 +3398,10 @@ export default function App() {
       {/* Batch Import Modal - Enhanced with Sheet selector, header row picker, and built-in Excel editor */}
       <AnimatePresence>
         {isImportModalOpen && rawSheetData.length > 0 && !importData && !isImportPreviewMinimized && (
-          <div className="fixed inset-0 z-[60] flex items-center justify-center p-4">
+          <div className="fixed inset-0 z-[80] flex items-center justify-center p-4">
             <motion.div 
               initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
-              className="absolute inset-0 bg-slate-900/40 backdrop-blur-sm"
+              className="absolute inset-0 bg-slate-900/52 backdrop-blur-[1px]"
               onClick={handleCloseImportFlow}
             />
             <motion.div 
@@ -3402,10 +3422,10 @@ export default function App() {
                   </div>
                 </div>
 
-              <div className="p-6 space-y-4 overflow-auto flex-1">
+              <div className="flex flex-1 flex-col overflow-hidden p-6">
                 {/* Sheet 选择器（多选） */}
                 {sheetNames.length > 1 && (
-                  <div className="space-y-2">
+                  <div className="space-y-2 shrink-0">
                     <div className="flex items-center gap-2 flex-wrap">
                       <span className="text-[12px] font-semibold text-text-muted">选择工作表 (已选 {selectedSheets.size}/{sheetNames.length}):</span>
                       <button
@@ -3443,13 +3463,13 @@ export default function App() {
                   </div>
                 )}
                 {sheetNames.length === 1 && (
-                  <div className="text-[12px] text-text-muted">
+                  <div className="shrink-0 text-[12px] text-text-muted">
                     工作表: <span className="font-medium text-text-main">{sheetNames[0]}</span>
                   </div>
                 )}
 
                 {/* 标题行选择 + 编辑按钮 */}
-                <div className="flex items-center gap-4 flex-wrap">
+                <div className="mt-4 flex items-center gap-4 flex-wrap shrink-0">
                   <div className="flex items-center gap-2">
                     <span className="text-[12px] font-semibold text-text-muted">标题行:</span>
                     <select
@@ -3496,10 +3516,10 @@ export default function App() {
                 </div>
 
                 {/* 内置 Excel 表格 */}
-                <div className="text-[11px] text-text-muted">按住 `Alt + 鼠标左键` 可拖动查看表格。</div>
+                <div className="mt-4 shrink-0 text-[11px] text-text-muted">按住 `Alt + 鼠标左键` 可拖动查看表格。</div>
                 <div
                   ref={importPreviewScrollRef}
-                  className="border border-border-main rounded-xl overflow-auto max-h-[400px] bg-white scroll-thin"
+                  className="mt-2 flex-1 border border-border-main rounded-xl overflow-auto bg-white scroll-thin min-h-0"
                   style={{ overflowX: 'auto', overflowY: 'auto' }}
                 >
                   <table className="w-full text-[12px] border-collapse">
@@ -3550,12 +3570,12 @@ export default function App() {
                   </table>
                 </div>
 
-                <p className="text-[12px] text-text-muted bg-blue-50 p-3 rounded-lg border border-blue-100">
+                <p className="mt-4 shrink-0 text-[12px] text-text-muted bg-blue-50 p-3 rounded-lg border border-blue-100">
                   蓝色高亮行为当前选中的标题行（第 {headerRowIndex + 1} 行），系统将自动跳过合并单元格和与标题重复的行，仅导入以下字段：货品名称、型号、款式、价格、库存量、图片链接。
                   已选中 <strong>{selectedSheets.size}</strong> 个工作表{selectedSheets.size > 1 ? `（${Array.from(selectedSheets).join('、')}）` : ''}，点击"下一步"将合并所有选中工作表的数据。
                 </p>
 
-                <div className="pt-4 border-t border-border-main flex justify-end gap-3">
+                <div className="mt-4 shrink-0 pt-4 border-t border-border-main flex justify-end gap-3">
                   <Button variant="ghost" onClick={handleCloseImportFlow} disabled={loading}>取消</Button>
                   <Button variant="primary" onClick={handleConfirmImportConfig} disabled={loading || selectedSheets.size === 0}>
                     下一步：字段映射（{selectedSheets.size} 个工作表）
@@ -3585,120 +3605,128 @@ export default function App() {
           ];
           const isLastSheet = mappingSheetIndex === sheetArr.length - 1;
           return (
-            <div className="fixed inset-0 z-[60] flex items-center justify-center p-4">
+            <div className="fixed inset-0 z-[80] flex items-center justify-center p-4">
               <motion.div 
                 initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
-                className="absolute inset-0 bg-slate-900/40 backdrop-blur-sm"
+                className="absolute inset-0 bg-slate-900/52 backdrop-blur-[1px]"
                 onClick={handleCloseImportFlow}
               />
               <motion.div 
                 initial={{ scale: 0.95, opacity: 0, y: 20 }} animate={{ scale: 1, opacity: 1, y: 0 }} exit={{ scale: 0.95, opacity: 0, y: 20 }}
                 className="relative flex w-full max-w-6xl flex-col overflow-hidden rounded-2xl border border-border-main bg-white shadow-xl"
               >
-                <div className="px-6 py-4 border-b border-border-main flex items-center justify-between bg-bg-app">
-                  <h2 className="font-bold text-text-main flex items-center gap-2">
-                    <FileText className="w-5 h-5 text-primary" /> 字段映射
-                  </h2>
+                <div className="px-6 py-4 border-b border-border-main flex items-center justify-end bg-bg-app">
                   <button onClick={handleCloseImportFlow} className="p-2 hover:bg-gray-200 rounded-full">
                     <X className="w-5 h-5 text-text-muted" />
                   </button>
                 </div>
 
-                <div className="flex max-h-[86vh] flex-col gap-4 overflow-y-auto p-6">
+                <div className="flex max-h-[86vh] flex-col gap-4 overflow-hidden p-6">
                   {renderMappingPreviewTable(mappingPreviewRow)}
 
-                  <div className="rounded-2xl border border-border-main bg-white p-6 shadow-sm">
-                  {/* Sheet进度指示器 */}
-                  <div className="flex items-center gap-2 flex-wrap">
-                    {sheetArr.map((name, idx) => (
-                      <div
-                        key={name}
-                        className={cn(
-                          "px-2.5 py-1 rounded-md text-[11px] border",
-                          idx === mappingSheetIndex
-                            ? "bg-primary text-white border-primary"
-                            : idx < mappingSheetIndex
-                            ? "bg-green-50 text-green-700 border-green-200"
-                            : "bg-gray-50 text-text-muted border-gray-200"
-                        )}
-                      >
-                        {idx < mappingSheetIndex ? '✓ ' : ''}{name}
+                  <div className="overflow-hidden rounded-2xl border border-border-main bg-white shadow-sm">
+                    <div className="flex items-start justify-between gap-6 border-b border-border-main px-5 py-4">
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          {sheetArr.map((name, idx) => (
+                            <div
+                              key={name}
+                              className={cn(
+                                "px-2.5 py-1 rounded-md text-[11px] border",
+                                idx === mappingSheetIndex
+                                  ? "bg-primary text-white border-primary"
+                                  : idx < mappingSheetIndex
+                                  ? "bg-green-50 text-green-700 border-green-200"
+                                  : "bg-gray-50 text-text-muted border-gray-200"
+                              )}
+                            >
+                              {idx < mappingSheetIndex ? '✓ ' : ''}{name}
+                            </div>
+                          ))}
+                        </div>
                       </div>
-                    ))}
-                  </div>
+                      <div className="shrink-0 text-right">
+                        <div className="font-bold text-text-main flex items-center gap-2 justify-end">
+                          <FileText className="w-5 h-5 text-primary" /> 字段映射
+                        </div>
+                        <div className="mt-1 text-[12px] text-text-muted">
+                          工作表 <strong>{currentSheetName}</strong>（第 {mappingSheetIndex + 1}/{sheetArr.length} 个）
+                        </div>
+                      </div>
+                    </div>
 
-                  <p className="text-[13px] text-text-muted bg-blue-50 p-3 rounded-lg border border-blue-100">
-                    工作表 <strong>{currentSheetName}</strong>（第 {mappingSheetIndex + 1}/{sheetArr.length} 个）
-                    — 请将该表的列映射到货品字段：
-                  </p>
-
-                  <div className="space-y-3">
-                    {targetFields.map(field => {
-                      const mappedColIdx = currentMapping[field.key];
-                      const isMapped = mappedColIdx !== null && mappedColIdx !== undefined;
-                      const mappedHeader = currentHeaders.find(header => header.index === mappedColIdx);
-                      return (
-                        <div key={field.key} className="flex items-center justify-between gap-4">
-                          <label className="text-[12px] font-semibold text-text-muted w-1/3 shrink-0">{field.label}</label>
-                          <div className="flex-1">
-                            {isMapped ? (
-                              <div className="px-3 py-1.5 bg-green-50 border border-green-200 rounded-lg text-[13px] text-green-700 flex items-center justify-between">
-                                <span>✓ {mappedHeader?.label || `第${(mappedColIdx as number) + 1}列`}</span>
-                                <button 
-                                  className="text-[11px] text-green-600 underline"
-                                  onClick={() => {
+                    <div className="flex-1 overflow-y-auto px-5 py-4">
+                      <div className="space-y-3">
+                      {targetFields.map(field => {
+                        const mappedColIdx = currentMapping[field.key];
+                        const isMapped = mappedColIdx !== null && mappedColIdx !== undefined;
+                        const mappedHeader = currentHeaders.find(header => header.index === mappedColIdx);
+                        return (
+                          <div key={field.key} className="flex items-center justify-between gap-4">
+                            <label className="text-[12px] font-semibold text-text-muted w-1/3 shrink-0">{field.label}</label>
+                            <div className="flex-1">
+                              {isMapped ? (
+                                <div className="px-3 py-1.5 bg-green-50 border border-green-200 rounded-lg text-[13px] text-green-700 flex items-center justify-between">
+                                  <span>✓ {mappedHeader?.label || `第${(mappedColIdx as number) + 1}列`}</span>
+                                  <button 
+                                    className="text-[11px] text-green-600 underline"
+                                    onClick={() => {
+                                      setPerSheetMapping(prev => ({
+                                        ...prev,
+                                        [currentSheetName]: { ...prev[currentSheetName], [field.key]: null }
+                                      }));
+                                    }}
+                                  >
+                                    重新选择
+                                  </button>
+                                </div>
+                              ) : (
+                                <select 
+                                  className="w-full px-3 py-1.5 border border-border-main rounded-lg bg-white text-[13px]"
+                                  value=""
+                                  onChange={(e) => {
+                                    const colIdx = Number(e.target.value);
                                     setPerSheetMapping(prev => ({
                                       ...prev,
-                                      [currentSheetName]: { ...prev[currentSheetName], [field.key]: null }
+                                      [currentSheetName]: { ...prev[currentSheetName], [field.key]: colIdx }
                                     }));
                                   }}
                                 >
-                                  重新选择
-                                </button>
-                              </div>
-                            ) : (
-                              <select 
-                                className="w-full px-3 py-1.5 border border-border-main rounded-lg bg-white text-[13px]"
-                                value=""
-                                onChange={(e) => {
-                                  const colIdx = Number(e.target.value);
-                                  setPerSheetMapping(prev => ({
-                                    ...prev,
-                                    [currentSheetName]: { ...prev[currentSheetName], [field.key]: colIdx }
-                                  }));
-                                }}
-                              >
-                                <option value="">-- 选择列 --</option>
-                                {currentHeaders.map(header => (
-                                  <option key={header.index} value={header.index}>{header.label}</option>
-                                ))}
-                              </select>
-                            )}
+                                  <option value="">-- 选择列 --</option>
+                                  {currentHeaders.map(header => (
+                                    <option key={header.index} value={header.index}>{header.label}</option>
+                                  ))}
+                                </select>
+                              )}
+                            </div>
                           </div>
-                        </div>
-                      );
-                    })}
-                  </div>
+                        );
+                      })}
+                      </div>
+                    </div>
 
-                  <div className="pt-6 border-t border-border-main flex justify-end gap-3 text-xs">
-                    <span className="text-text-muted py-2 mr-auto italic">* 价格列必须为数字</span>
-                    <Button variant="ghost" onClick={handleCloseImportFlow} disabled={loading}>取消</Button>
-                    <Button variant="ghost" onClick={handleReturnToImportPreview} disabled={loading}>返回上一步</Button>
-                    {mappingSheetIndex > 0 && (
-                      <Button variant="ghost" onClick={() => setMappingSheetIndex(prev => prev - 1)} disabled={loading}>
-                        上一表
-                      </Button>
-                    )}
-                    {isLastSheet ? (
-                      <Button variant="primary" onClick={executeFinalImport} disabled={loading}>
-                        {loading ? '正在导入...' : '开始导入全部'}
-                      </Button>
-                    ) : (
-                      <Button variant="primary" onClick={() => setMappingSheetIndex(prev => prev + 1)} disabled={loading}>
-                        下一表 →
-                      </Button>
-                    )}
-                  </div>
+                    <div className="border-t border-border-main px-5 py-4 flex justify-end gap-3 text-xs">
+                      <button onClick={handleCloseImportFlow} className="mr-auto inline-flex rounded-full p-2 text-text-muted hover:bg-gray-100">
+                        <X className="w-5 h-5" />
+                      </button>
+                      <span className="text-text-muted py-2 mr-auto italic">* 价格列必须为数字</span>
+                      <Button variant="ghost" onClick={handleCloseImportFlow} disabled={loading}>取消</Button>
+                      <Button variant="ghost" onClick={handleReturnToImportPreview} disabled={loading}>返回上一步</Button>
+                      {mappingSheetIndex > 0 && (
+                        <Button variant="ghost" onClick={() => setMappingSheetIndex(prev => prev - 1)} disabled={loading}>
+                          上一表
+                        </Button>
+                      )}
+                      {isLastSheet ? (
+                        <Button variant="primary" onClick={executeFinalImport} disabled={loading}>
+                          {loading ? '正在导入...' : '开始导入全部'}
+                        </Button>
+                      ) : (
+                        <Button variant="primary" onClick={() => setMappingSheetIndex(prev => prev + 1)} disabled={loading}>
+                          下一表 →
+                        </Button>
+                      )}
+                    </div>
                   </div>
                 </div>
               </motion.div>
