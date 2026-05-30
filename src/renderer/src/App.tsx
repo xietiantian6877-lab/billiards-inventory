@@ -9,6 +9,7 @@ import {
   Edit2, 
   Trash2, 
   X,
+  Minus,
   ChevronRight,
   ChevronDown,
   RotateCcw,
@@ -86,11 +87,13 @@ export default function App() {
   const [printShowStamp, setPrintShowStamp] = useState(false);
   const [inventoryView, setInventoryView] = useState(false);
   const [selectedInventoryGroupKey, setSelectedInventoryGroupKey] = useState<string | null>(null);
+  const [isImportPreviewMinimized, setIsImportPreviewMinimized] = useState(false);
 
   // --- 持久化列宽 ---
   const COLUMN_STORAGE_KEY = 'tableColumnWidths';
-  const DETAIL_DEFAULT_WIDTHS: Record<string, number> = { image: 80, name: 140, model: 140, tipDiameter: 100, stock: 100, alert: 100, price: 100, actions: 100 };
-  const LIVE_BOARD_DEFAULT_WIDTHS: Record<string, number> = { select: 44, image: 60, name: 150, model: 150, tipDiameter: 100, stock: 120, alert: 100, price: 100, actions: 100 };
+  const COLUMN_MIN_WIDTHS: Record<string, number> = { image: 96, name: 160, model: 170, tipDiameter: 110, stock: 140, alert: 110, price: 110, actions: 96 };
+  const DETAIL_DEFAULT_WIDTHS: Record<string, number> = { image: 96, name: 180, model: 180, tipDiameter: 120, stock: 140, alert: 110, price: 120, actions: 100 };
+  const LIVE_BOARD_DEFAULT_WIDTHS: Record<string, number> = { select: 44, image: 110, name: 210, model: 210, tipDiameter: 130, stock: 170, alert: 120, price: 130, actions: 100 };
   const [columnWidths, setColumnWidths] = useState<Record<string, number>>(() => {
     try {
       const saved = localStorage.getItem(COLUMN_STORAGE_KEY);
@@ -102,21 +105,36 @@ export default function App() {
 
   const resizingRef = React.useRef<{ colKey: string; startX: number; startWidth: number } | null>(null);
 
-  const getDetailColumnWidth = (colKey: string) => columnWidths[colKey] ?? DETAIL_DEFAULT_WIDTHS[colKey] ?? 100;
-  const getLiveBoardColumnWidth = (colKey: string) => (
-    columnWidths[colKey] ?? LIVE_BOARD_DEFAULT_WIDTHS[colKey] ?? DETAIL_DEFAULT_WIDTHS[colKey] ?? 100
+  const normalizeColumnWidth = (colKey: string, rawWidth: number | undefined, fallbackWidth: number) => {
+    const minWidth = COLUMN_MIN_WIDTHS[colKey] ?? 50;
+    const resolvedWidth = typeof rawWidth === 'number' && Number.isFinite(rawWidth)
+      ? Math.round(rawWidth)
+      : fallbackWidth;
+    return Math.max(minWidth, resolvedWidth);
+  };
+
+  const getDetailColumnWidth = (colKey: string) => normalizeColumnWidth(
+    colKey,
+    columnWidths[colKey],
+    DETAIL_DEFAULT_WIDTHS[colKey] ?? 100,
+  );
+  const getLiveBoardColumnWidth = (colKey: string) => normalizeColumnWidth(
+    colKey,
+    columnWidths[colKey],
+    LIVE_BOARD_DEFAULT_WIDTHS[colKey] ?? DETAIL_DEFAULT_WIDTHS[colKey] ?? 100,
   );
 
   const handleResizeStart = (colKey: string, e: React.MouseEvent, startFromWidth?: number) => {
     e.preventDefault();
     const startX = e.clientX;
-    const startWidth = startFromWidth ?? columnWidths[colKey] ?? DETAIL_DEFAULT_WIDTHS[colKey] ?? 100;
+    const startWidth = startFromWidth ?? getDetailColumnWidth(colKey);
     resizingRef.current = { colKey, startX, startWidth };
 
     const handleMove = (moveEvent: MouseEvent) => {
       if (!resizingRef.current) return;
       const diff = moveEvent.clientX - resizingRef.current.startX;
-      const newWidth = Math.max(50, resizingRef.current.startWidth + diff);
+      const minWidth = COLUMN_MIN_WIDTHS[resizingRef.current.colKey] ?? 50;
+      const newWidth = Math.max(minWidth, Math.round(resizingRef.current.startWidth + diff));
       setColumnWidths(prev => {
         const updated = { ...prev, [resizingRef.current!.colKey]: newWidth };
         localStorage.setItem(COLUMN_STORAGE_KEY, JSON.stringify(updated));
@@ -235,6 +253,7 @@ export default function App() {
 
   const resetExcelImportSession = () => {
     setIsImportModalOpen(false);
+    setIsImportPreviewMinimized(false);
     setImportData(null);
     setWorkbookData(null);
     setSheetNames([]);
@@ -248,6 +267,15 @@ export default function App() {
     setMappingSheetIndex(0);
     setAllSheetsRawData({});
     setEmbeddedImages({});
+  };
+
+  const handleCloseImportFlow = () => {
+    resetExcelImportSession();
+  };
+
+  const handleReturnToImportPreview = () => {
+    setIsImportPreviewMinimized(false);
+    setImportData(null);
   };
 
   // Auth listener
@@ -598,8 +626,32 @@ export default function App() {
     return getFilteredImportRowsFromRaw(rawSheetData, headerRowIndex);
   };
 
+  const getFirstValidImportRawRow = (rawData: any[][], hri: number) => {
+    if (!rawData || rawData.length <= hri) return null;
+
+    const headerRow = rawData[hri].map((cell: any) => String(cell || '').trim());
+    const headerText = headerRow.map((value: string) => value.replace(/[\s()（）必填]/g, ''));
+
+    for (let rowIndex = hri + 1; rowIndex < rawData.length; rowIndex += 1) {
+      const row = rawData[rowIndex];
+      if (!row || row.every((cell: any) => !cell && cell !== 0)) continue;
+
+      const rowText = row.map((cell: any) => String(cell || '').trim().replace(/[\s()（）必填]/g, ''));
+      const isDuplicateHeader = headerText.every((value, idx) => value === (rowText[idx] || ''));
+      if (isDuplicateHeader) continue;
+
+      const nonEmptyCells = row.filter((cell: any) => String(cell || '').trim() !== '');
+      if (nonEmptyCells.length === 1) continue;
+
+      return { row, rowIndex };
+    }
+
+    return null;
+  };
+
   const handleConfirmImportConfig = async () => {
     if (!workbookData) return;
+    setIsImportPreviewMinimized(false);
 
     const editedPreviewSheetData = excelEditData.map(row => [...row]);
     const effectiveAllSheetsRawData =
@@ -683,6 +735,103 @@ export default function App() {
       .map((cell: any, index: number) => ({ index, label: String(cell || '').trim() }))
       .filter(({ label }) => label !== '');
   };
+
+  const getCurrentMappingPreviewRow = () => {
+    const sheetArr = Array.from(selectedSheets);
+    if (mappingSheetIndex >= sheetArr.length) return null;
+
+    const sheetName = sheetArr[mappingSheetIndex];
+    const rawData = allSheetsRawData[sheetName];
+    const mapping = perSheetMapping[sheetName] || {};
+    const source = getFirstValidImportRawRow(rawData, headerRowIndex);
+    if (!source) return null;
+
+    const getMappedValue = (fieldKey: string) => {
+      const colIndex = mapping[fieldKey];
+      if (colIndex === null || colIndex === undefined) return '';
+      return String(source.row[colIndex] ?? '').trim();
+    };
+
+    let imageUrl = getMappedValue('imageUrl');
+    if (/^=DISPIMG\(/i.test(imageUrl)) {
+      imageUrl = '';
+    }
+
+    if (!imageUrl) {
+      for (let colIdx = 0; colIdx < source.row.length; colIdx += 1) {
+        const cellRef = XLSX.utils.encode_cell({ r: source.rowIndex, c: colIdx });
+        const embeddedKey = `${sheetName}!${cellRef}`;
+        if (embeddedImages[embeddedKey]) {
+          imageUrl = embeddedImages[embeddedKey];
+          break;
+        }
+      }
+    }
+
+    return {
+      sheetName,
+      rowNumber: source.rowIndex + 1,
+      imageUrl,
+      name: getMappedValue('name'),
+      model: getMappedValue('model'),
+      style: getMappedValue('style'),
+      stock: getMappedValue('stock'),
+      price: getMappedValue('price'),
+    };
+  };
+
+  const renderMappingPreviewTable = (mappingPreviewRow: ReturnType<typeof getCurrentMappingPreviewRow>) => (
+    <div className="overflow-hidden rounded-2xl border border-border-main bg-white shadow-sm">
+      <div className="flex items-center justify-between gap-3 border-b border-border-main bg-slate-50 px-4 py-3">
+        <div className="text-[12px] font-semibold text-text-main">实时预览</div>
+        <div className="text-[11px] text-text-muted">
+          {mappingPreviewRow
+            ? `${mappingPreviewRow.sheetName} / 第 ${mappingPreviewRow.rowNumber} 行`
+            : '当前没有可预览的数据行'}
+        </div>
+      </div>
+      <div className="grid grid-cols-[112px_minmax(180px,_1.3fr)_minmax(180px,_1.3fr)_130px_140px_120px] bg-[#f4f6f8] text-[12px] font-semibold text-text-main">
+        <div className="border-r border-border-main px-4 py-3">图片</div>
+        <div className="border-r border-border-main px-4 py-3">货品名称</div>
+        <div className="border-r border-border-main px-4 py-3">型号/款式</div>
+        <div className="border-r border-border-main px-4 py-3">库存</div>
+        <div className="border-r border-border-main px-4 py-3">单价</div>
+        <div className="px-4 py-3">状态</div>
+      </div>
+      <div className="grid min-h-[96px] grid-cols-[112px_minmax(180px,_1.3fr)_minmax(180px,_1.3fr)_130px_140px_120px] bg-white text-[12px] text-text-main">
+        <div className="flex items-center justify-center border-r border-t border-border-main px-4 py-3">
+          {mappingPreviewRow?.imageUrl ? (
+            <img
+              src={mappingPreviewRow.imageUrl}
+              alt={mappingPreviewRow.name || 'preview'}
+              className="h-14 w-full rounded-lg border border-slate-200 bg-white object-contain"
+            />
+          ) : (
+            <div className="flex h-14 w-full items-center justify-center rounded-lg border border-dashed border-slate-300 bg-slate-50 text-[11px] text-text-muted">
+              <ImageIcon className="mr-1 h-3.5 w-3.5" />
+              未映射图片
+            </div>
+          )}
+        </div>
+        <div className="flex items-center border-r border-t border-border-main px-4 py-3 font-medium">
+          <span className="line-clamp-2 break-all">{mappingPreviewRow?.name || '—'}</span>
+        </div>
+        <div className="flex flex-col justify-center gap-1 border-r border-t border-border-main px-4 py-3">
+          <span className="line-clamp-2 break-all">{mappingPreviewRow?.model || '—'}</span>
+          <span className="line-clamp-2 break-all text-[11px] text-text-muted">{mappingPreviewRow?.style || '—'}</span>
+        </div>
+        <div className="flex items-center border-r border-t border-border-main px-4 py-3 font-mono text-[13px]">
+          {mappingPreviewRow?.stock || '—'}
+        </div>
+        <div className="flex items-center border-r border-t border-border-main px-4 py-3 font-mono text-[13px]">
+          {mappingPreviewRow?.price || '—'}
+        </div>
+        <div className="flex items-center border-t border-border-main px-4 py-3 text-[11px] text-text-muted">
+          {mappingPreviewRow ? '随映射实时刷新' : '等待选择字段'}
+        </div>
+      </div>
+    </div>
+  );
 
   // 执行最终导入（所有sheet映射完成后）
   const executeFinalImport = async () => {
@@ -790,16 +939,7 @@ export default function App() {
       setImportProgress(100);
       setImportProgressText('导入完成！');
       alert(`导入完成！成功: ${successCount}, 失败: ${failCount}`);
-      setIsImportModalOpen(false);
-      setImportData(null);
-      setWorkbookData(null);
-      setRawSheetData([]);
-      setSheetNames([]);
-      setSelectedSheets(new Set());
-      setPreviewSheet('');
-      setPerSheetMapping({});
-      setAllSheetsRawData({});
-      setEmbeddedImages({});
+      resetExcelImportSession();
     } catch (error) {
       console.error('导入失败:', error);
       alert('导入过程中出现错误，请重试');
@@ -1473,13 +1613,7 @@ export default function App() {
       }
       
       alert(`导入完成！成功: ${successCount}, 失败: ${failCount}`);
-      setIsImportModalOpen(false);
-      setImportData(null);
-      setWorkbookData(null);
-      setRawSheetData([]);
-      setSheetNames([]);
-      setSelectedSheets(new Set());
-      setPreviewSheet('');
+      resetExcelImportSession();
     } catch (err) {
       console.error("Batch import context error:", err);
       alert('导入发生严重错误，请检查网络或数据');
@@ -1583,7 +1717,7 @@ export default function App() {
   }, [inventoryGroups, selectedInventoryGroupKey]);
 
   const liveBoardRows = selectedInventoryGroup ? selectedInventoryGroup.items : filteredCues;
-  const showSelectionSidebar = !selectedInventoryGroup && showSelectionSidebarOverride && selectedCueIds.size > 0;
+  const showSelectionSidebar = !isAdminMode && !selectedInventoryGroup && showSelectionSidebarOverride && selectedCueIds.size > 0;
   const cueMap = useMemo(() => new Map(cues.map((cue) => [cue.id, cue])), [cues]);
   const editingImageCue = editingImageCueId ? cueMap.get(editingImageCueId) || null : null;
 
@@ -2269,6 +2403,23 @@ export default function App() {
     setOrderItems(prev => ({ ...prev, [id]: qty }));
   };
 
+  const handleAdminModeToggle = async () => {
+    if (!isAdminMode) {
+      setIsAdminMode(true);
+      return;
+    }
+
+    if (isSavingAllEdits) return;
+
+    if (isTableEditMode) {
+      await handleSaveAllRowEdits();
+    } else if (editingRowId) {
+      await handleSaveRowEdits(editingRowId);
+    }
+
+    setIsAdminMode(false);
+  };
+
 
   if (loading) {
     return (
@@ -2295,6 +2446,15 @@ export default function App() {
               <Loader2 className="w-3.5 h-3.5 animate-spin text-primary" />
               <span className="text-[11px] text-primary font-normal">{importProgressText || '加载中...'}</span>
             </div>
+          )}
+          {isImportModalOpen && rawSheetData.length > 0 && !importData && isImportPreviewMinimized && (
+            <button
+              className="mt-3 inline-flex items-center gap-2 rounded-lg border border-blue-200 bg-blue-50 px-3 py-1.5 text-[12px] font-medium text-primary hover:bg-blue-100"
+              onClick={() => setIsImportPreviewMinimized(false)}
+            >
+              <FileText className="w-4 h-4" />
+              {'\u6062\u590d\u5bfc\u5165\u8868\u683c'}
+            </button>
           )}
         </div>
         
@@ -2429,13 +2589,13 @@ export default function App() {
 
       {/* Main Content Area */}
       <main className="flex-1 flex flex-col bg-[#fdfdfd] min-w-0">
-        <header className="app-titlebar h-[58px] pl-6 pr-[160px] border-b border-border-main flex items-center justify-between bg-white shrink-0 gap-4">
-          <div className="title-area min-w-0 flex flex-col justify-center gap-0.5">
-            <div className="flex items-center gap-3 min-w-0">
-              <h2 className="truncate text-lg font-bold text-text-main leading-tight">
+        <header className="h-[58px] px-6 border-b border-border-main flex items-center justify-between bg-white shrink-0">
+          <div className="title-area flex flex-col justify-center gap-0.5">
+            <div className="flex items-center gap-3">
+              <h2 className="text-lg font-bold text-text-main leading-tight">
                 {activeMainTab === 'orders' ? '售卖单' : (selectedInventoryGroupKey ? `${selectedInventoryGroup?.model || ''} / ${selectedInventoryGroup?.style || ''}` : (inventoryView ? '库存总览' : '商品实时看板'))}
               </h2>
-              <div className="titlebar-no-drag flex items-center border border-border-main rounded-lg overflow-hidden">
+              <div className="flex items-center border border-border-main rounded-lg overflow-hidden">
                 <button 
                   className={cn("px-3 py-1 text-[12px] font-medium transition-colors", activeMainTab === 'inventory' ? 'bg-primary text-white' : 'bg-white text-text-muted hover:bg-gray-50')}
                   onClick={() => setActiveMainTab('inventory')}
@@ -2452,9 +2612,9 @@ export default function App() {
                 : (inventoryView ? '按型号 / 款式分类，点击进入查看具体名称与库存，库存编辑会自动同步。' : `当前品类: ${selectedBrandId ? brands.find(b => b.id === selectedBrandId)?.name : '全部品类'} | 总计 ${filteredCues.length} 个货品`)}
             </p>
           </div>
-          <div className="titlebar-no-drag flex items-center gap-3 justify-end min-w-0 shrink-0">
+          <div className="flex items-center gap-3 justify-end min-w-0">
             {activeMainTab === 'inventory' && !inventoryView && (
-              <Button variant="ghost" onClick={() => setIsAdminMode(!isAdminMode)} className="bg-white border border-border-main hover:bg-gray-50 flex items-center gap-2 px-3 py-2 text-[12px]">
+              <Button variant="ghost" onClick={() => { void handleAdminModeToggle(); }} className="bg-white border border-border-main hover:bg-gray-50 flex items-center gap-2 px-3 py-2 text-[12px]">
                 <Settings className={cn("w-4 h-4", isAdminMode && "text-primary animate-pulse")} />
                 {isAdminMode ? '退出管理模式' : '后台管理'}
               </Button>
@@ -2624,6 +2784,46 @@ export default function App() {
                 </div>
               )}
             </div>
+            <div className="mt-4 flex flex-col gap-3 xl:flex-row xl:items-center xl:justify-between">
+              <div className="min-w-0 flex-1 text-[11px] text-text-muted">
+                {`\u5df2\u9009\u62e9 ${selectedCueIds.size} / ${filteredCues.length} \u9879`}
+              </div>
+              <div className="ml-auto flex shrink-0 flex-wrap items-center justify-end gap-2">
+                <Button variant="secondary" onClick={handleUndoLastAddedCue} disabled={selectedCueIds.size === 0} className="text-[12px]">
+                  {'Ctrl+Z \u64a4\u9500\u6dfb\u52a0'}
+                </Button>
+                {isAdminMode && (
+                  <Button
+                    variant={isTableEditMode ? 'primary' : 'secondary'}
+                    onClick={isTableEditMode ? handleSaveAllRowEdits : () => {
+                      setEditingRowId(null);
+                      setIsTableEditMode(true);
+                    }}
+                    disabled={isSavingAllEdits}
+                    className="text-[12px]"
+                  >
+                    {isSavingAllEdits ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Edit2 className="h-3.5 w-3.5" />}
+                    {isTableEditMode ? '\u4fdd\u5b58\u5168\u90e8' : '\u7f16\u8f91'}
+                  </Button>
+                )}
+                {isAdminMode && isTableEditMode && (
+                  <Button variant="ghost" onClick={handleCancelTableEdit} className="text-[12px]">
+                    {'\u53d6\u6d88\u7f16\u8f91'}
+                  </Button>
+                )}
+                <Button variant="secondary" onClick={handleSelectAll} className="text-[12px]">
+                  {'\u5168\u9009'}
+                </Button>
+                <Button variant="secondary" onClick={handleInvertSelection} className="text-[12px]">
+                  {'\u53cd\u9009'}
+                </Button>
+                {isAdminMode && (
+                  <Button variant="danger" onClick={handleBulkDelete} disabled={selectedCueIds.size === 0} className="text-[12px]">
+                    {'\u5220\u9664'}
+                  </Button>
+                )}
+              </div>
+            </div>
           </div>
         )}
 
@@ -2784,7 +2984,7 @@ export default function App() {
             )}
           </section>
         ) : (
-                    <section className="flex-1 overflow-hidden p-5">
+                    <section className="flex-1 overflow-hidden px-6 pb-5 pt-0">
             <LiveBoard
               rows={liveBoardRows}
               visibleCount={filteredCues.length}
@@ -3177,12 +3377,12 @@ export default function App() {
 
       {/* Batch Import Modal - Enhanced with Sheet selector, header row picker, and built-in Excel editor */}
       <AnimatePresence>
-        {isImportModalOpen && rawSheetData.length > 0 && !importData && (
+        {isImportModalOpen && rawSheetData.length > 0 && !importData && !isImportPreviewMinimized && (
           <div className="fixed inset-0 z-[60] flex items-center justify-center p-4">
             <motion.div 
               initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
               className="absolute inset-0 bg-slate-900/40 backdrop-blur-sm"
-              onClick={() => { setIsImportModalOpen(false); setWorkbookData(null); setRawSheetData([]); setSelectedSheets(new Set()); setPreviewSheet(''); }}
+              onClick={handleCloseImportFlow}
             />
             <motion.div 
               initial={{ scale: 0.95, opacity: 0, y: 20 }} animate={{ scale: 1, opacity: 1, y: 0 }} exit={{ scale: 0.95, opacity: 0, y: 20 }}
@@ -3192,10 +3392,15 @@ export default function App() {
                 <h2 className="font-bold text-text-main flex items-center gap-2">
                   <FileText className="w-5 h-5 text-primary" /> 导入表格
                 </h2>
-                <button onClick={() => { setIsImportModalOpen(false); setWorkbookData(null); setRawSheetData([]); setSelectedSheets(new Set()); setPreviewSheet(''); }} className="p-2 hover:bg-gray-200 rounded-full">
-                  <X className="w-5 h-5 text-text-muted" />
-                </button>
-              </div>
+                  <div className="flex items-center gap-1">
+                    <button onClick={() => setIsImportPreviewMinimized(true)} className="p-2 hover:bg-gray-200 rounded-full">
+                      <Minus className="w-4 h-4 text-text-muted" />
+                    </button>
+                    <button onClick={handleCloseImportFlow} className="p-2 hover:bg-gray-200 rounded-full">
+                      <X className="w-5 h-5 text-text-muted" />
+                    </button>
+                  </div>
+                </div>
 
               <div className="p-6 space-y-4 overflow-auto flex-1">
                 {/* Sheet 选择器（多选） */}
@@ -3351,7 +3556,7 @@ export default function App() {
                 </p>
 
                 <div className="pt-4 border-t border-border-main flex justify-end gap-3">
-                  <Button variant="ghost" onClick={() => { setIsImportModalOpen(false); setWorkbookData(null); setRawSheetData([]); setSelectedSheets(new Set()); setPreviewSheet(''); }} disabled={loading}>取消</Button>
+                  <Button variant="ghost" onClick={handleCloseImportFlow} disabled={loading}>取消</Button>
                   <Button variant="primary" onClick={handleConfirmImportConfig} disabled={loading || selectedSheets.size === 0}>
                     下一步：字段映射（{selectedSheets.size} 个工作表）
                   </Button>
@@ -3369,6 +3574,7 @@ export default function App() {
           const currentSheetName = sheetArr[mappingSheetIndex] || '';
           const currentHeaders = getCurrentMappingSheetHeaders();
           const currentMapping = perSheetMapping[currentSheetName] || {};
+          const mappingPreviewRow = getCurrentMappingPreviewRow();
           const targetFields = [
             { key: 'name', label: '货品名称 (必填)' },
             { key: 'model', label: '型号 (必填)' },
@@ -3383,22 +3589,25 @@ export default function App() {
               <motion.div 
                 initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
                 className="absolute inset-0 bg-slate-900/40 backdrop-blur-sm"
-                onClick={() => { setIsImportModalOpen(false); setImportData(null); setPerSheetMapping({}); }}
+                onClick={handleCloseImportFlow}
               />
               <motion.div 
                 initial={{ scale: 0.95, opacity: 0, y: 20 }} animate={{ scale: 1, opacity: 1, y: 0 }} exit={{ scale: 0.95, opacity: 0, y: 20 }}
-                className="relative bg-white rounded-2xl shadow-xl w-full max-w-lg overflow-hidden border border-border-main"
+                className="relative flex w-full max-w-6xl flex-col overflow-hidden rounded-2xl border border-border-main bg-white shadow-xl"
               >
                 <div className="px-6 py-4 border-b border-border-main flex items-center justify-between bg-bg-app">
                   <h2 className="font-bold text-text-main flex items-center gap-2">
                     <FileText className="w-5 h-5 text-primary" /> 字段映射
                   </h2>
-                  <button onClick={() => { setIsImportModalOpen(false); setImportData(null); setPerSheetMapping({}); }} className="p-2 hover:bg-gray-200 rounded-full">
+                  <button onClick={handleCloseImportFlow} className="p-2 hover:bg-gray-200 rounded-full">
                     <X className="w-5 h-5 text-text-muted" />
                   </button>
                 </div>
 
-                <div className="p-6 space-y-4">
+                <div className="flex max-h-[86vh] flex-col gap-4 overflow-y-auto p-6">
+                  {renderMappingPreviewTable(mappingPreviewRow)}
+
+                  <div className="rounded-2xl border border-border-main bg-white p-6 shadow-sm">
                   {/* Sheet进度指示器 */}
                   <div className="flex items-center gap-2 flex-wrap">
                     {sheetArr.map((name, idx) => (
@@ -3422,7 +3631,7 @@ export default function App() {
                     工作表 <strong>{currentSheetName}</strong>（第 {mappingSheetIndex + 1}/{sheetArr.length} 个）
                     — 请将该表的列映射到货品字段：
                   </p>
-                  
+
                   <div className="space-y-3">
                     {targetFields.map(field => {
                       const mappedColIdx = currentMapping[field.key];
@@ -3473,8 +3682,8 @@ export default function App() {
 
                   <div className="pt-6 border-t border-border-main flex justify-end gap-3 text-xs">
                     <span className="text-text-muted py-2 mr-auto italic">* 价格列必须为数字</span>
-                    <Button variant="ghost" onClick={() => { setIsImportModalOpen(false); setImportData(null); setPerSheetMapping({}); }} disabled={loading}>取消</Button>
-                    <Button variant="ghost" onClick={() => { setImportData(null); }} disabled={loading}>返回上一步</Button>
+                    <Button variant="ghost" onClick={handleCloseImportFlow} disabled={loading}>取消</Button>
+                    <Button variant="ghost" onClick={handleReturnToImportPreview} disabled={loading}>返回上一步</Button>
                     {mappingSheetIndex > 0 && (
                       <Button variant="ghost" onClick={() => setMappingSheetIndex(prev => prev - 1)} disabled={loading}>
                         上一表
@@ -3489,6 +3698,7 @@ export default function App() {
                         下一表 →
                       </Button>
                     )}
+                  </div>
                   </div>
                 </div>
               </motion.div>
@@ -3897,6 +4107,3 @@ export default function App() {
     </div>
   );
 }
-
-
-

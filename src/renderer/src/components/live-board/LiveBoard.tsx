@@ -89,6 +89,56 @@ function formatPrice(price: number | undefined) {
   return Number(price).toLocaleString('zh-CN', { minimumFractionDigits: 2 });
 }
 
+function fitColumnsToViewport(widths: number[], availableWidth: number, minWidths: number[]) {
+  const safeWidths = widths.map((width, index) => Math.max(minWidths[index] ?? 80, width));
+  if (availableWidth <= 0) return safeWidths;
+
+  const totalWidth = safeWidths.reduce((sum, width) => sum + width, 0);
+  if (Math.abs(totalWidth - availableWidth) <= 1) return safeWidths;
+
+  if (totalWidth < availableWidth) {
+    const extra = availableWidth - totalWidth;
+    const growBy = extra / safeWidths.length;
+    const grown = safeWidths.map((width, index) => (
+      index === safeWidths.length - 1 ? width : Math.round(width + growBy)
+    ));
+    const used = grown.slice(0, -1).reduce((sum, width) => sum + width, 0);
+    grown[grown.length - 1] = Math.max(minWidths[grown.length - 1] ?? 80, availableWidth - used);
+    return grown;
+  }
+
+  let overflow = totalWidth - availableWidth;
+  const nextWidths = [...safeWidths];
+  const shrinkable = nextWidths.map((width, index) => width - (minWidths[index] ?? 80));
+  const totalShrinkable = shrinkable.reduce((sum, width) => sum + Math.max(0, width), 0);
+
+  if (totalShrinkable <= 0) return safeWidths;
+
+  nextWidths.forEach((width, index) => {
+    const currentMin = minWidths[index] ?? 80;
+    const currentShrinkable = Math.max(0, width - currentMin);
+    if (currentShrinkable <= 0) return;
+    const reduction = index === nextWidths.length - 1
+      ? overflow
+      : Math.min(currentShrinkable, Math.round((currentShrinkable / totalShrinkable) * (totalWidth - availableWidth)));
+    nextWidths[index] = Math.max(currentMin, width - reduction);
+    overflow -= reduction;
+  });
+
+  if (overflow > 0) {
+    for (let index = nextWidths.length - 1; index >= 0 && overflow > 0; index -= 1) {
+      const currentMin = minWidths[index] ?? 80;
+      const currentShrinkable = Math.max(0, nextWidths[index] - currentMin);
+      if (currentShrinkable <= 0) continue;
+      const reduction = Math.min(currentShrinkable, overflow);
+      nextWidths[index] -= reduction;
+      overflow -= reduction;
+    }
+  }
+
+  return nextWidths;
+}
+
 const LiveBoardRow = memo(function LiveBoardRow({
   cue,
   cueIndex,
@@ -372,7 +422,7 @@ function SelectedCueCard({
           </button>
         </div>
 
-        <div className="mt-2 grid min-w-0 grid-cols-[1fr_92px] gap-3">
+        <div className="mt-2 grid min-w-0 grid-cols-[1fr_96px] gap-3">
           <div className="min-w-0 overflow-hidden">
             <div className="flex h-[76px] items-center justify-start overflow-hidden bg-white">
               <button
@@ -400,25 +450,35 @@ function SelectedCueCard({
               <div>{cue.model || '-'}</div>
               <div>{cue.style || '-'}</div>
             </div>
+
+            <div className="mt-2 text-[13px] font-medium leading-5 text-text-main">
+              {formatPrice(cue.price)}
+            </div>
+
+            {!isNoteEditing && noteValue && (
+              <div className="mt-1 break-words text-[12px] leading-5 text-text-muted">
+                备注：{noteValue}
+              </div>
+            )}
           </div>
 
-          <div className="flex flex-col justify-end gap-2">
-            <button
-              type="button"
-              className="inline-flex items-center justify-center gap-1 border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-[11px] text-text-main hover:bg-slate-100"
-              onClick={() => (isNoteEditing ? onConfirmNote(cue.id) : onStartNoteEdit(cue.id))}
-            >
-              <MessageSquareText className="h-3.5 w-3.5" />
-              {isNoteEditing ? '确定' : '备注'}
-            </button>
+          <div className="flex flex-col gap-2">
             <Input
               type="number"
               min={1}
               value={quantity}
               onChange={(e) => onUpdateQuantity(cue.id, Math.max(1, Number(e.currentTarget.value) || 1))}
-              className="h-9 w-full text-center text-[12px]"
+              className="h-10 w-full text-center text-[16px] font-semibold"
               data-no-row-select="true"
             />
+            <button
+              type="button"
+              className="inline-flex h-10 items-center justify-center gap-1 border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-[11px] text-text-main hover:bg-slate-100"
+              onClick={() => (isNoteEditing ? onConfirmNote(cue.id) : onStartNoteEdit(cue.id))}
+            >
+              <MessageSquareText className="h-3.5 w-3.5" />
+              {isNoteEditing ? '确定' : '备注'}
+            </button>
           </div>
         </div>
 
@@ -434,11 +494,6 @@ function SelectedCueCard({
           </div>
         )}
 
-        {!isNoteEditing && noteValue && (
-          <div className="mt-3 break-words text-[12px] leading-5 text-text-muted">
-            备注：{noteValue}
-          </div>
-        )}
       </div>
     </div>
   );
@@ -487,6 +542,7 @@ export function LiveBoard({
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const dragSelectionRef = useRef<DragSelectionState | null>(null);
   const pendingSelectionRef = useRef<Set<string> | null>(null);
+  const [viewportWidth, setViewportWidth] = useState(0);
   const showActionColumn = isAdminMode && !isTableEditMode;
   const virtualizationEnabled = !isTableEditMode && editingRowId === null;
 
@@ -514,16 +570,31 @@ export function LiveBoard({
     rowImageHeight + ROW_VERTICAL_CHROME,
   );
 
-  const gridTemplateColumns = [
-    `minmax(0, ${columnWidths.image}fr)`,
-    `minmax(0, ${columnWidths.name}fr)`,
-    `minmax(0, ${columnWidths.model}fr)`,
-    `minmax(0, ${columnWidths.tipDiameter}fr)`,
-    `minmax(0, ${columnWidths.stock}fr)`,
-    `minmax(0, ${columnWidths.alert}fr)`,
-    `minmax(0, ${columnWidths.price}fr)`,
-    ...(showActionColumn ? [`minmax(0, ${columnWidths.actions}fr)`] : []),
-  ].join(' ');
+  const fittedColumnWidths = fitColumnsToViewport(
+    [
+      columnWidths.image,
+      columnWidths.name,
+      columnWidths.model,
+      columnWidths.tipDiameter,
+      columnWidths.stock,
+      columnWidths.alert,
+      columnWidths.price,
+      ...(showActionColumn ? [columnWidths.actions] : []),
+    ],
+    viewportWidth,
+    [
+      96,
+      160,
+      170,
+      110,
+      140,
+      110,
+      110,
+      ...(showActionColumn ? [96] : []),
+    ],
+  );
+
+  const gridTemplateColumns = fittedColumnWidths.map((width) => `${width}px`).join(' ');
 
   const startIndex = virtualizationEnabled
     ? Math.max(0, Math.floor(scrollState.top / rowHeight) - OVERSCAN)
@@ -577,6 +648,24 @@ export function LiveBoard({
       container.removeEventListener('wheel', handleWheel);
     };
   }, [rowHeight]);
+
+  useEffect(() => {
+    const node = outerRef.current;
+    if (!node) return;
+
+    const updateWidth = () => {
+      const nextWidth = Math.max(0, node.clientWidth - (showSelectionSidebar ? 356 : 0));
+      setViewportWidth(nextWidth);
+    };
+
+    updateWidth();
+    const resizeObserver = new ResizeObserver(updateWidth);
+    resizeObserver.observe(node);
+
+    return () => {
+      resizeObserver.disconnect();
+    };
+  }, [showSelectionSidebar]);
 
   useEffect(() => {
     return () => {
@@ -717,15 +806,15 @@ export function LiveBoard({
         </aside>
       )}
 
-      <section ref={outerRef} className="relative flex min-h-0 min-w-0 flex-1 flex-col border border-slate-200 bg-white">
-        <div className="border-b border-slate-200 px-4 py-1.5">
-          <div className="flex flex-col gap-3 xl:flex-row xl:items-center xl:justify-between">
-            <div className="space-y-0.5 text-[11px] text-text-muted">
+      <section ref={outerRef} className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-[#f8fafc]">
+        <div className="hidden">
+          <div className="flex w-full min-w-0 flex-col gap-3 xl:flex-row xl:items-center xl:justify-between">
+            <div className="min-w-0 flex-1 space-y-0.5 text-[11px] text-text-muted">
               <div>
                 已选择 {effectiveSelectedIds.size} / {visibleCount} 项
               </div>
             </div>
-            <div className="flex flex-wrap items-center justify-end gap-2">
+            <div className="ml-auto flex shrink-0 flex-wrap items-center justify-end gap-2">
               <Button variant="secondary" onClick={onUndoLastAdd} disabled={selectedCueIds.size === 0} className="text-[12px]">
                 Ctrl+Z 撤销添加
               </Button>
@@ -760,12 +849,14 @@ export function LiveBoard({
           </div>
         </div>
 
-        <div ref={scrollRef} className="scroll-thin min-h-0 flex-1 overflow-y-auto overflow-x-hidden bg-[#f8fafc]">
-          <div className="min-w-0">
-            <div
-              className="sticky top-0 z-10 grid border-b border-slate-200 bg-[#f4f6f8] text-[12px] font-semibold text-text-main"
-              style={{ gridTemplateColumns }}
-            >
+        <div className="min-h-0 min-w-0 flex-1 overflow-hidden">
+          <div ref={scrollRef} className="scroll-thin h-full w-full overflow-y-auto overflow-x-hidden bg-[#f8fafc]">
+            <div className="min-h-full">
+            <div className="sticky top-0 z-10 bg-[#f8fafc] pt-0">
+              <div
+                className="grid bg-[#f4f6f8] text-[12px] font-semibold text-text-main"
+                style={{ gridTemplateColumns }}
+              >
               {([
                 ['image', '图片'],
                 ['name', '货品名称'],
@@ -776,7 +867,7 @@ export function LiveBoard({
                 ['price', '单价'],
                 ...(showActionColumn ? [['actions', '操作']] : []),
               ] as [ColumnKey, string][]).map(([columnKey, label]) => (
-                <div key={columnKey} className="relative border-r border-slate-200 px-3 py-3 last:border-r-0">
+                <div key={columnKey} className="relative border-b border-r border-slate-200 bg-[#f8fafc] px-3 py-3 last:border-r-0">
                   {label}
                   <div
                     className="resize-handle"
@@ -784,6 +875,7 @@ export function LiveBoard({
                   />
                 </div>
               ))}
+              </div>
             </div>
 
             {topSpacerHeight > 0 && <div style={{ height: topSpacerHeight }} />}
@@ -802,17 +894,17 @@ export function LiveBoard({
                 onEditRow={onEditRow}
                 onImageOpen={onImageOpen}
                 onRowFieldChange={onRowFieldChange}
-              onRowImageUpload={onRowImageUpload}
-              onRowMouseDown={handleRowMouseDown}
-              onSaveRowEdits={onSaveRowEdits}
-              onToggleCue={onToggleCue}
-              rowEdits={rowEdits}
-              rowHeight={rowHeight}
-              rowImageHeight={rowImageHeight}
-              rowImageWidth={rowImageWidth}
-              rowScale={rowScale}
-              showActionColumn={showActionColumn}
-            />
+                onRowImageUpload={onRowImageUpload}
+                onRowMouseDown={handleRowMouseDown}
+                onSaveRowEdits={onSaveRowEdits}
+                onToggleCue={onToggleCue}
+                rowEdits={rowEdits}
+                rowHeight={rowHeight}
+                rowImageHeight={rowImageHeight}
+                rowImageWidth={rowImageWidth}
+                rowScale={rowScale}
+                showActionColumn={showActionColumn}
+              />
             ))}
 
             {bottomSpacerHeight > 0 && <div style={{ height: bottomSpacerHeight }} />}
@@ -820,6 +912,7 @@ export function LiveBoard({
             {rows.length === 0 && (
               <div className="py-20 text-center text-[13px] italic text-text-muted">暂无符合条件的货品</div>
             )}
+            </div>
           </div>
         </div>
 

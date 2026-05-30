@@ -41,13 +41,6 @@ function createWindow() {
     height: 900,
     minWidth: 1200,
     minHeight: 700,
-    backgroundColor: '#fdfdfd',
-    titleBarStyle: 'hidden',
-    titleBarOverlay: {
-      color: '#ffffff',
-      symbolColor: '#1f2937',
-      height: 58,
-    },
     webPreferences: {
       nodeIntegration: false,
       contextIsolation: true,

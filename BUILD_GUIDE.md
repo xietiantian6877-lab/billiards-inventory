@@ -273,8 +273,12 @@ release/
 - `USAGE.md`
 - `BUILD_GUIDE.md`
 
-## 13. 桌面标题栏排错
+## 13. 桌面窗口与列宽排错
 
-- 打包版窗口顶部拖不动时，先检查 `src/main/main.ts` 中的 `titleBarStyle` 和 `titleBarOverlay` 是否仍然存在。
-- 再检查 `src/renderer/src/index.css` 里的 `.app-titlebar` 与 `.titlebar-no-drag` 是否被删除或覆盖。
-- 渲染层顶部主 header 的高度需要和主进程 `titleBarOverlay.height` 保持一致，当前为 `58px`。
+- 打包版右上角窗口按钮样式异常时，先检查 `src/main/main.ts` 是否仍使用默认 `BrowserWindow` 标题栏配置。
+- 看板列宽拖不动时，先检查 `src/renderer/src/index.css` 里的 `.resize-handle` 是否仍是全局样式。
+- `src/renderer/src/components/live-board/LiveBoard.tsx` 中表头和行内容必须共用同一套像素 `gridTemplateColumns`，否则分割线会错位。
+- 搜索区下方的“已选择 / 全选 / 反选 / Ctrl+Z”操作栏应保留在 `App.tsx` 顶部搜索区，不要重新塞回 `LiveBoard.tsx` 的滚动表格里。
+- 后台管理切回普通模式前，如果仍在表格编辑态，当前实现会自动调用保存逻辑，再退出管理模式。
+- Excel 导入预览弹窗支持最小化到左侧 `TIAN MST` 下方；如果这个按钮消失，优先检查 `isImportPreviewMinimized` 相关状态和渲染条件。
+- 字段映射弹窗顶部应始终保留 1 条实时样例预览，用来核对当前映射是否命中正确列。
